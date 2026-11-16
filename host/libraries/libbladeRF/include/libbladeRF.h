@@ -1969,6 +1969,43 @@ int CALL_CONV bladerf_get_quick_tune(struct bladerf *dev,
                                      struct bladerf_quick_tune *quick_tune);
 
 /**
+ * Release the bladeRF2 Nios slot held by a quick retune obtained from
+ * bladerf_get_quick_tune().
+ *
+ * Quick tunes on bladeRF2 occupy one of ::BLADERF_QUICK_TUNE_NIOS_SLOTS Nios
+ * slots per direction until freed. A slot is never reused while allocated, so
+ * a held quick tune keeps pointing at its own frequency. Once freed, the slot
+ * may be handed out again; the quick tune must not be passed to
+ * bladerf_schedule_retune() afterwards.
+ * Freeing a slot twice is harmless. On bladeRF1 this is a no-op.
+ *
+ * @param       dev         Device handle
+ * @param[in]   ch          Channel
+ * @param[in]   quick_tune  Quick retune parameters to release
+ *
+ * @return 0 on success, value from \ref RETCODES list on failure
+ */
+API_EXPORT
+int CALL_CONV bladerf_free_quick_tune(struct bladerf *dev,
+                                      bladerf_channel ch,
+                                      const struct bladerf_quick_tune *quick_tune);
+
+/**
+ * Release every quick tune slot of a channel's direction (RX or TX).
+ *
+ * All quick tunes previously obtained for that direction become invalid. On
+ * bladeRF1 this is a no-op.
+ *
+ * @param       dev         Device handle
+ * @param[in]   ch          Channel
+ *
+ * @return 0 on success, value from \ref RETCODES list on failure
+ */
+API_EXPORT
+int CALL_CONV bladerf_reset_quick_tunes(struct bladerf *dev,
+                                        bladerf_channel ch);
+
+/**
  * Size in bytes of a quick tune profile image.
  *
  * Layout: [0] format (1), [1] direction (0 = RX, 1 = TX), [2] port,
@@ -2028,8 +2065,12 @@ int CALL_CONV bladerf_get_quick_tune_profile(
  * it. The library and NIOS reject that case with ::BLADERF_ERR_WOULD_BLOCK,
  * which is retryable after the pending retune completes. With
  * Q scheduled retunes in flight, rotating over at least Q + 1 slots never
- * blocks. bladerf_get_quick_tune() allocates slots from the same pool with
- * its own rotating counter; do not mix the two allocators on one direction.
+ * blocks. bladerf_get_quick_tune() allocates from the same pool and never
+ * returns a slot that this function has loaded, or that an earlier
+ * bladerf_get_quick_tune() returned, until it is released with
+ * bladerf_free_quick_tune() or bladerf_reset_quick_tunes(). This function
+ * writes into the slot it is given whether or not it is allocated and marks
+ * it allocated, so the caller releases slots it stops using.
  *
  * @param       dev         Device handle
  * @param[in]   ch          Channel; must match the image direction

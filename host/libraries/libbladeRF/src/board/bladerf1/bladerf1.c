@@ -2405,6 +2405,19 @@ static int bladerf1_get_quick_tune(struct bladerf *dev,
     return lms_get_quick_tune(dev, ch, quick_tune);
 }
 
+/* bladeRF1 quick tune parameters are self-contained; no slots to manage. */
+static int bladerf1_free_quick_tune(struct bladerf *dev,
+                                    bladerf_channel ch,
+                                    const struct bladerf_quick_tune *quick_tune)
+{
+    return 0;
+}
+
+static int bladerf1_reset_quick_tunes(struct bladerf *dev, bladerf_channel ch)
+{
+    return 0;
+}
+
 static int bladerf1_schedule_retune(struct bladerf *dev,
                                     bladerf_channel ch,
                                     bladerf_timestamp timestamp,
@@ -3601,6 +3614,8 @@ const struct board_fns bladerf1_board_fns = {
     FIELD_INIT(.get_rf_port, bladerf1_get_rf_port),
     FIELD_INIT(.get_rf_ports, bladerf1_get_rf_ports),
     FIELD_INIT(.get_quick_tune, bladerf1_get_quick_tune),
+    FIELD_INIT(.free_quick_tune, bladerf1_free_quick_tune),
+    FIELD_INIT(.reset_quick_tunes, bladerf1_reset_quick_tunes),
     FIELD_INIT(.schedule_retune, bladerf1_schedule_retune),
     FIELD_INIT(.cancel_scheduled_retunes, bladerf1_cancel_scheduled_retunes),
     FIELD_INIT(.get_quick_tune_profile, NULL),

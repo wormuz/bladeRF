@@ -319,8 +319,10 @@ static int _bladerf2_initialize(struct bladerf *dev)
     }
 
     /* Reset current quick tune profile number */
-    board_data->quick_tune_rx_profile = 0;
-    board_data->quick_tune_tx_profile = 0;
+    memset(board_data->quick_tune_rx_used, 0,
+           sizeof(board_data->quick_tune_rx_used));
+    memset(board_data->quick_tune_tx_used, 0,
+           sizeof(board_data->quick_tune_tx_used));
 
     CHECK_STATUS(bladerf2_rx_fault_monitor_start(dev));
 
@@ -4060,11 +4062,14 @@ static int bladerf2_get_quick_tune(struct bladerf *dev,
     struct controller_fns const *rfic      = board_data->rfic;
     struct band_port_map const *pm         = NULL;
     const bool tx = BLADERF_CHANNEL_IS_TX(ch);
-    uint16_t candidate_nios_profile;
-    uint8_t candidate_rffe_profile;
+    uint16_t candidate_nios_profile = 0;
     uint8_t pending_count;
     bool outcome_unknown;
-    bool profile_slot_busy = false;
+    bool found    = false;
+    bool any_free = false;
+    uint8_t *used = tx ? board_data->quick_tune_tx_used
+                       : board_data->quick_tune_rx_used;
+    unsigned int slot;
     unsigned int i;
 
     bladerf_frequency freq;
@@ -4082,63 +4087,58 @@ static int bladerf2_get_quick_tune(struct bladerf *dev,
      * fastlock profile remains in a small mutable bank until activation.
      * Do not let another quick-tune request overwrite either bank slot while
      * a queued operation can still consume it. */
-    candidate_nios_profile = tx
-        ? board_data->quick_tune_tx_profile % NUM_BBP_FASTLOCK_PROFILES
-        : board_data->quick_tune_rx_profile % NUM_BBP_FASTLOCK_PROFILES;
-    candidate_rffe_profile = candidate_nios_profile % NUM_RFFE_FASTLOCK_PROFILES;
     MUTEX_LOCK(&board_data->rx_async_epoch_lock);
     pending_count = tx ? board_data->tx_retune2_pending_count
                        : board_data->rx_retune2_pending_count;
     outcome_unknown = tx
         ? pending_count == 0 && board_data->tx_retune2_completion_faulted
         : board_data->rx_retune2_outcome_unknown;
-    for (i = 0; i < NIOS_PKT_8x32_RETUNE2_COMPLETION_DEPTH; ++i) {
-        if (tx) {
-            if (board_data->tx_retune2_pending[i].valid &&
-                bladerf2_retune_profile_slot_conflicts(
-                    candidate_nios_profile, candidate_rffe_profile,
-                    board_data->tx_retune2_pending[i].nios_profile,
-                    board_data->tx_retune2_pending[i].rffe_profile)) {
-                profile_slot_busy = true;
+    for (slot = 0; slot < NUM_BBP_FASTLOCK_PROFILES; ++slot) {
+        bool conflict = false;
+
+        if (used[slot / 8] & (1u << (slot % 8))) {
+            continue;
+        }
+        any_free = true;
+        for (i = 0; i < NIOS_PKT_8x32_RETUNE2_COMPLETION_DEPTH; ++i) {
+            const uint8_t rffe = slot % NUM_RFFE_FASTLOCK_PROFILES;
+
+            if (tx ? board_data->tx_retune2_pending[i].valid &&
+                         bladerf2_retune_profile_slot_conflicts(
+                             slot, rffe,
+                             board_data->tx_retune2_pending[i].nios_profile,
+                             board_data->tx_retune2_pending[i].rffe_profile)
+                   : board_data->rx_retune2_pending[i].valid &&
+                         bladerf2_retune_profile_slot_conflicts(
+                             slot, rffe,
+                             board_data->rx_retune2_pending[i].nios_profile,
+                             board_data->rx_retune2_pending[i].rffe_profile)) {
+                conflict = true;
                 break;
             }
-        } else if (board_data->rx_retune2_pending[i].valid &&
-                   bladerf2_retune_profile_slot_conflicts(
-                       candidate_nios_profile, candidate_rffe_profile,
-                       board_data->rx_retune2_pending[i].nios_profile,
-                       board_data->rx_retune2_pending[i].rffe_profile)) {
-            profile_slot_busy = true;
+        }
+        if (!conflict) {
+            candidate_nios_profile = (uint16_t)slot;
+            found                  = true;
             break;
         }
     }
     MUTEX_UNLOCK(&board_data->rx_async_epoch_lock);
-    if (outcome_unknown || profile_slot_busy) {
+    if (outcome_unknown) {
+        return BLADERF_ERR_WOULD_BLOCK;
+    }
+    if (!any_free) {
+        log_error("All %d %s quick tune slots are in use; release some with "
+                  "bladerf_free_quick_tune() or bladerf_reset_quick_tunes()\n",
+                  NUM_BBP_FASTLOCK_PROFILES, tx ? "TX" : "RX");
+        return BLADERF_ERR_UNEXPECTED;
+    }
+    if (!found) {
         return BLADERF_ERR_WOULD_BLOCK;
     }
 
     if (tx) {
-        /* Profile indices wrap instead of running out.
-         *
-         * The counter only ever incremented, and was reset in exactly one
-         * place: board initialisation. An application that keeps asking for
-         * quick tunes therefore had a hard budget of 256 for the lifetime of
-         * the device handle, after which every further call failed with
-         * BLADERF_ERR_UNEXPECTED and no way to recover short of reopening.
-         *
-         * That budget is not a hardware limit on how many retune targets may
-         * exist over time. The RFIC holds NUM_RFFE_FASTLOCK_PROFILES slots
-         * and the Nios holds NUM_BBP_FASTLOCK_PROFILES; both are caches that
-         * the code already overwrites - the RFFE index is assigned modulo the
-         * slot count, so profile 8 has always overwritten profile 0. Letting
-         * the Nios index wrap in the same way makes the two consistent and
-         * keeps a long-running sweep working.
-         *
-         * Measured on a bladeRF 2.0 micro xA4 sweeping 70 MHz - 6 GHz with
-         * 4700 stops: the counter reached 256 after roughly 165-229 s and
-         * every subsequent retune to a new frequency failed.
-         */
         quick_tune->nios_profile = candidate_nios_profile;
-        board_data->quick_tune_tx_profile++;
         log_verbose("Quick tune assigned Nios TX fast lock index: %u\n",
                     quick_tune->nios_profile);
         quick_tune->rffe_profile =
@@ -4170,9 +4170,7 @@ static int bladerf2_get_quick_tune(struct bladerf *dev,
         quick_tune->spdt = (pm->spdt << 6) | (pm->spdt << 4);
 
     } else {
-        /* Profile indices wrap instead of running out; see the TX branch. */
         quick_tune->nios_profile = candidate_nios_profile;
-        board_data->quick_tune_rx_profile++;
         log_verbose("Quick tune assigned Nios RX fast lock index: %u\n",
                     quick_tune->nios_profile);
         quick_tune->rffe_profile =
@@ -4209,6 +4207,47 @@ static int bladerf2_get_quick_tune(struct bladerf *dev,
         quick_tune->spdt = (pm->spdt << 2) | (pm->spdt);
     }
 
+    used[quick_tune->nios_profile / 8] |=
+        (uint8_t)(1u << (quick_tune->nios_profile % 8));
+
+    return 0;
+}
+
+static int bladerf2_free_quick_tune(struct bladerf *dev,
+                                    bladerf_channel ch,
+                                    const struct bladerf_quick_tune *quick_tune)
+{
+    if (!bladerf2_channel_valid(ch)) {
+        return BLADERF_ERR_INVAL;
+    }
+    CHECK_BOARD_STATE(STATE_INITIALIZED);
+    NULL_CHECK(quick_tune);
+
+    struct bladerf2_board_data *board_data = dev->board_data;
+    uint8_t *used = BLADERF_CHANNEL_IS_TX(ch) ? board_data->quick_tune_tx_used
+                                              : board_data->quick_tune_rx_used;
+
+    if (quick_tune->nios_profile >= NUM_BBP_FASTLOCK_PROFILES) {
+        return BLADERF_ERR_INVAL;
+    }
+
+    used[quick_tune->nios_profile / 8] &=
+        (uint8_t)~(1u << (quick_tune->nios_profile % 8));
+    return 0;
+}
+
+static int bladerf2_reset_quick_tunes(struct bladerf *dev, bladerf_channel ch)
+{
+    if (!bladerf2_channel_valid(ch)) {
+        return BLADERF_ERR_INVAL;
+    }
+    CHECK_BOARD_STATE(STATE_INITIALIZED);
+
+    struct bladerf2_board_data *board_data = dev->board_data;
+
+    memset(BLADERF_CHANNEL_IS_TX(ch) ? board_data->quick_tune_tx_used
+                                     : board_data->quick_tune_rx_used,
+           0, sizeof(board_data->quick_tune_rx_used));
     return 0;
 }
 
@@ -4352,6 +4391,7 @@ static int bladerf2_load_quick_tune_profile(
            NIOS_PKT_16x64_FASTLOCK_PROFILE_LEN);
     board_data->nios_fastlock_words[tx ? 1 : 0][nios_slot].valid = true;
 
+/* The slot now holds a profile owned by the caller; get_quick_tune must * not hand it out until it is freed. */ (tx ? board_data->quick_tune_tx_used : board_data->quick_tune_rx_used)[nios_slot / 8] |= (uint8_t)(1u << (nios_slot % 8)); 
     quick_tune->nios_profile = nios_slot;
     quick_tune->rffe_profile =
         (uint8_t)(nios_slot % NUM_RFFE_FASTLOCK_PROFILES);
@@ -7656,6 +7696,8 @@ struct board_fns const bladerf2_board_fns = {
     FIELD_INIT(.get_rf_port, bladerf2_get_rf_port),
     FIELD_INIT(.get_rf_ports, bladerf2_get_rf_ports),
     FIELD_INIT(.get_quick_tune, bladerf2_get_quick_tune),
+    FIELD_INIT(.free_quick_tune, bladerf2_free_quick_tune),
+    FIELD_INIT(.reset_quick_tunes, bladerf2_reset_quick_tunes),
     FIELD_INIT(.schedule_retune, bladerf2_schedule_retune),
     FIELD_INIT(.cancel_scheduled_retunes, bladerf2_cancel_scheduled_retunes),
     FIELD_INIT(.get_quick_tune_profile, bladerf2_get_quick_tune_profile),

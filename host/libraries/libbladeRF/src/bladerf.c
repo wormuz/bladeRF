@@ -1742,6 +1742,30 @@ bool bladerf_rx_sweep_label(const struct bladerf_rx_sweep_record *records,
     return bladerf2_rx_sweep_label(records, count, timestamp, index);
 }
 
+int bladerf_free_quick_tune(struct bladerf *dev,
+                            bladerf_channel ch,
+                            const struct bladerf_quick_tune *quick_tune)
+{
+    int status;
+    MUTEX_LOCK(&dev->lock);
+
+    status = dev->board->free_quick_tune(dev, ch, quick_tune);
+
+    MUTEX_UNLOCK(&dev->lock);
+    return status;
+}
+
+int bladerf_reset_quick_tunes(struct bladerf *dev, bladerf_channel ch)
+{
+    int status;
+    MUTEX_LOCK(&dev->lock);
+
+    status = dev->board->reset_quick_tunes(dev, ch);
+
+    MUTEX_UNLOCK(&dev->lock);
+    return status;
+}
+
 int bladerf_print_quick_tune(struct bladerf *dev, const struct bladerf_quick_tune *qt) {
     if (dev == NULL || qt == NULL) {
         log_error("Device handle or quick tune structure is NULL.\n");

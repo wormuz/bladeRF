@@ -264,8 +264,8 @@ struct bladerf2_board_data {
     uint16_t trimdac_stored_value; /**< cached value read from SPI flash */
 
     /* Quick Tune Profile Status */
-    uint16_t quick_tune_tx_profile;
-    uint16_t quick_tune_rx_profile;
+    uint8_t quick_tune_tx_used[(NUM_BBP_FASTLOCK_PROFILES + 7) / 8];
+    uint8_t quick_tune_rx_used[(NUM_BBP_FASTLOCK_PROFILES + 7) / 8];
     /* Words of each NIOS fastlock slot as stored by get_quick_tune or
      * load_quick_tune_profile, [tx][nios_profile]. */
     struct bladerf2_nios_fastlock_words
