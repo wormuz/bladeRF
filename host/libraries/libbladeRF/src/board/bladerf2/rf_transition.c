@@ -482,6 +482,56 @@ static int _rx_epoch_abort_command(struct bladerf *dev)
         dev, NIOS_PKT_8x32_RX_EPOCH_CMD_ABORT, 0);
 }
 
+/* The FPGA transport-fault vector is sticky across RX epochs: only a link
+ * START or CLEAR_FAULTS resets it, an epoch ARM does not. One host stall
+ * (process stopped 0.3 s: GPIF timeout, causes 0x101ff184) therefore failed
+ * every later in-stream transition with RX_HOST_STARVED until the stream was
+ * restarted. That loss belongs to the previous epoch: publish it with its
+ * causes, then clear, so the new epoch is certified on its own faults. A link
+ * that is really wedged still fails the new certification (no host data).
+ * CLEAR_FAULTS also clears the TX vector, so a TX fault is left latched. */
+static int _clear_prior_epoch_rx_fault(struct bladerf *dev,
+                                       struct bladerf2_board_data *board_data)
+{
+    uint32_t link_status = 0;
+    uint32_t causes = 0;
+    int status = nios_rf_link_status_read(dev, &link_status);
+
+    if (status != 0) {
+        return status;
+    }
+    if ((link_status & BLADERF2_RF_LINK_STATUS_VERSION_MASK) !=
+            BLADERF2_RF_LINK_STATUS_VERSION_2 ||
+        (link_status & RF_LINK_STATUS_RX_FAULT) == 0) {
+        return 0;
+    }
+    if ((link_status & RF_LINK_STATUS_TX_FAULT) != 0) {
+        log_warning("%s: RX and TX faults latched (status=0x%08x); not "
+                    "clearing, the TX fault would be lost\n",
+                    __FUNCTION__, link_status);
+        return 0;
+    }
+
+    bool causes_valid = nios_rx_fault_causes_read(dev, &causes) == 0 &&
+        (causes & NIOS_PKT_8x32_RX_FAULT_CAUSES_MASK) != 0;
+    uint32_t snapshot = causes_valid
+        ? (BLADERF_RF_FPGA_RX_FAULT_CAUSES_VALID |
+           (causes & NIOS_PKT_8x32_RX_FAULT_CAUSES_MASK))
+        : link_status;
+    int fault_error = (causes_valid &&
+                       (causes & BLADERF_RF_FPGA_RX_FAULT_GPIF_TIMEOUT) != 0)
+        ? BLADERF_ERR_RX_HOST_STARVED : BLADERF_ERR_UNEXPECTED;
+
+    log_warning("%s: clearing prior-epoch FPGA RX fault before ARM: "
+                "status=0x%08x causes=0x%08x\n",
+                __FUNCTION__, link_status, causes);
+    _emit_event(dev, board_data, BLADERF_RF_EVT_RX_STREAM_OVERRUN,
+                BLADERF_RF_STATE_RX_DATA_INVALID, 0, 0, snapshot,
+                fault_error, board_data->rf_transition_certified_epoch_id);
+    return nios_rf_link_cfg_cmd(
+        dev, NIOS_PKT_8x32_RF_LINK_CMD_CLEAR_FAULTS, 0);
+}
+
 /* A previous handle may have closed while its FPGA gate was still fenced.
  * Invalidate that incomplete epoch, then allocate the next ID relative to
  * the persistent FPGA epoch rather than the new handle. The gate remains
@@ -4140,8 +4190,11 @@ static int _bladerf_rx_transition_begin(
             } else
 #endif
             {
-                epoch_status = nios_rx_epoch_ctrl_cmd(
-                    dev, NIOS_PKT_8x32_RX_EPOCH_CMD_ARM, epoch_id);
+                epoch_status = _clear_prior_epoch_rx_fault(dev, board_data);
+                if (epoch_status == 0) {
+                    epoch_status = nios_rx_epoch_ctrl_cmd(
+                        dev, NIOS_PKT_8x32_RX_EPOCH_CMD_ARM, epoch_id);
+                }
             }
         }
         if (epoch_status == 0 && _deadline_expired(epoch_deadline_ns)) {
