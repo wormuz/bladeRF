@@ -56,9 +56,9 @@ entity fifo_writer is
         -- A retune intentionally withholds IQ while RF events are pending.
         -- Do not diagnose that fence as a no-progress transport failure.
         rx_epoch_discard_active : in   std_logic := '0';
-        -- A terminal RX epoch-gate fault stops the writer from appending
-        -- zero-IQ keepalives to a packet whose META header already carries
-        -- the formerly certified epoch.
+        -- Entry into a terminal RX epoch-gate fault ends (pads) the packet
+        -- whose META header already carries the formerly certified epoch;
+        -- the gate's zero-IQ keepalives then continue in new packets.
         rx_epoch_gate_fault  : in      std_logic := '0';
 
         in_sample_controls  :   in      sample_controls_t(0 to NUM_STREAMS-1) := (others => SAMPLE_CONTROL_DISABLE);
@@ -214,6 +214,15 @@ architecture simple of fifo_writer is
     signal wrote_this_epoch    : std_logic := '0';
     signal abort_active_i      : std_logic := '0';
     signal abort_active_out    : std_logic := '0';
+    -- An RX epoch gate fault is a packet-boundary EVENT, not a level: its
+    -- entry edge aborts the open packet like a host abort (pad, no clear),
+    -- then the writer frames the gate's zero-IQ keepalives as usual. Held as
+    -- a level it suppressed every write for the whole ERROR state, the FX3
+    -- starved, the host cancelled its URBs and the stream died.
+    signal gate_fault_d        : std_logic := '0';
+    signal gate_fault_edge     : std_logic;
+    -- Abort as the writer FSMs see it; abort_active_out stays the status.
+    signal abort_ctl           : std_logic;
     -- fx3_gpif pairs META and sample FIFO positionally: one header, then
     -- (dma_buf_size - 4) dwords. An abort that lands after a header leaves
     -- its packet short in the sample FIFO (no clear until RX is disabled),
@@ -725,6 +734,17 @@ begin
     fault_context             <= fault_context_i;
     abort_active_out          <= abort_active_i or rx_epoch_gate_fault;
     abort_active              <= abort_active_out;
+    gate_fault_edge           <= rx_epoch_gate_fault and not gate_fault_d;
+    abort_ctl                 <= abort_active_i or gate_fault_edge;
+
+    gate_fault_edge_reg : process( clock, reset )
+    begin
+        if( reset = '1' ) then
+            gate_fault_d <= '0';
+        elsif( rising_edge(clock) ) then
+            gate_fault_d <= rx_epoch_gate_fault;
+        end if;
+    end process;
     epoch_ack                 <= epoch_ack_i;
     epoch_valid               <= epoch_valid_i;
 
@@ -882,7 +902,7 @@ begin
             (meta_state_current(META_DOWNCOUNT_BIT) and downcount_done) or
             (meta_state_current(META_PACKET_WAIT_BIT) and
              packet_control.data_valid and packet_control.pkt_eop) or
-            (meta_state_current(META_ABORTED_BIT) and not abort_active_out and
+            (meta_state_current(META_ABORTED_BIT) and not abort_ctl and
              not pkt_short);
         next_state(META_WRITE_BIT) :=
             (meta_state_current(META_IDLE_BIT) and fifo_enough_i and
@@ -898,11 +918,11 @@ begin
              packet_en and packet_control.pkt_sop) or
             (meta_state_current(META_PACKET_WAIT_BIT) and
              not (packet_control.data_valid and packet_control.pkt_eop));
-        next_state(META_ABORTED_BIT) := abort_active_out or
+        next_state(META_ABORTED_BIT) := abort_ctl or
             (meta_state_current(META_ABORTED_BIT) and pkt_short);
 
         -- Abort dominates disable, matching the prior sticky-halt behavior.
-        if abort_active_out = '1' then
+        if abort_ctl = '1' then
             next_state := META_ABORTED_STATE;
         elsif enable = '0' or meta_en = '0' or link_active_i = '0' then
             next_state := META_IDLE_STATE;
@@ -1008,7 +1028,7 @@ begin
         -- Abort and disable steer state in meta_state_comb above. They mask
         -- payload sidebands here; metadata data remains driven by
         -- meta_current.meta_data.
-        if( abort_active_out = '1' ) then
+        if( abort_ctl = '1' ) then
             meta_future.meta_write    <= '0';
             meta_future.meta_written  <= '0';
         elsif( (enable = '0') or (meta_en = '0') or (link_active_i = '0') ) then
@@ -1019,7 +1039,7 @@ begin
         end if;
 
         -- Output assignments
-        -- Keep the terminal RX epoch fault on a local write-mask path.
+        -- Keep the RX epoch fault entry edge on a local write-mask path.
         -- Factoring it through abort_active_out put the state->meta-DCFIFO
         -- write path through the shared OR before the FIFO's own full check
         -- (setup -0.464 ns on the fitted xA4 image). The Boolean conditions
@@ -1027,7 +1047,7 @@ begin
         -- the metadata write timing path.
         meta_fifo_write <= meta_current.meta_write and
                            not abort_active_i and
-                           not rx_epoch_gate_fault;
+                           not gate_fault_edge;
         meta_fifo_data  <= meta_current.meta_data;
 
     end process;
@@ -1037,7 +1057,7 @@ begin
     -- not counted. Packet mode frames by its own EOP and is not padded.
     meta_fifo_write_i <= meta_current.meta_write and
                          not abort_active_i and
-                         not rx_epoch_gate_fault;
+                         not gate_fault_edge;
     fifo_write_i <= fifo_write;
 
     -- The write strobes are registered before they reach the count: as a
@@ -1126,7 +1146,7 @@ begin
             pad_write <= '0';
             pad_write_byte <= (others => '0');
             if( meta_state_current(META_ABORTED_BIT) = '1' and
-                abort_active_out = '0' and enable = '1' and meta_en = '1' and
+                abort_ctl = '0' and enable = '1' and meta_en = '1' and
                 packet_en = '0' and link_active_i = '1' and fifo_full = '0' and
                 pkt_open = '1' ) then
                 if( pad_room ) then
@@ -1530,14 +1550,20 @@ begin
         end case;
 
         -- Abort?
-        -- abort_active_out steers fifo_future.state and masks the registered
-        -- fifo_write output immediately, so a gate fault cannot commit a
-        -- keepalive on the same edge that it is observed.
+        -- abort_active_i / gate_fault_edge steer fifo_future.state and mask
+        -- the registered fifo_write output immediately, so a gate fault
+        -- cannot commit a write on the same edge that it is observed.
         -- ARMED (enable high, no epoch yet) holds the FIFO in clear too, so
         -- the first sample written belongs to the epoch, not to the interval
         -- before it.
-        if( enable = '0' or abort_active_out = '1' or link_active_i = '0' ) then
+        if( enable = '0' or abort_active_i = '1' or link_active_i = '0' ) then
             fifo_future.fifo_clear <= '1';
+            fifo_future.fifo_write <= '0';
+            fifo_future.state      <= CLEAR;
+        elsif( gate_fault_edge = '1' ) then
+            -- A gate fault ends the open packet (padded from ABORTED) but
+            -- keeps the FIFO: committed packets stay, and the gate's zero-IQ
+            -- keepalives continue in fresh META packets while it is in ERROR.
             fifo_future.fifo_write <= '0';
             fifo_future.state      <= CLEAR;
         end if;
@@ -1545,13 +1571,14 @@ begin
         -- Output assignments
         fifo_clear <= fifo_current.fifo_clear;
         -- Gate faults can arrive between the writer FSM's clock edges. Mask
-        -- both sides of the sample/META pair immediately so a previously
-        -- registered keepalive write cannot cross the fault boundary alone.
+        -- both sides of the sample/META pair on the entry cycle so a
+        -- previously registered write cannot cross the fault boundary alone.
+        -- Only the entry edge masks: ERROR keepalives then flow in packets.
         -- A pad word is written only from ABORTED with meta_written low, so
         -- the sample path never commits on the same edge.
     fifo_write <= (fifo_current.fifo_write and
                    not abort_active_i and
-                   not rx_epoch_gate_fault) or pad_write;
+                   not gate_fault_edge) or pad_write;
         for b in pad_write_byte'range loop
             if( pad_write_byte(b) = '1' ) then
                 fifo_data(8*b+7 downto 8*b) <= (others => '0');
