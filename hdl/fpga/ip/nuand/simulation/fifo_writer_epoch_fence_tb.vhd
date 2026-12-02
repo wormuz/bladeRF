@@ -45,8 +45,47 @@ architecture tb of fifo_writer_epoch_fence_tb is
     signal gpif_diag : std_logic_vector(2 downto 0) := (others => '0');
     signal abort_active : std_logic;
     signal epoch_counter : unsigned(7 downto 0);
+    -- META/sample pairing while the gate sits in ERROR: every header is
+    -- followed by exactly one SS packet of sample words (pads included).
+    constant PKT_WORDS : natural := ((GPIF_BUF_SIZE_SS - 4) * 32) / 64;
+    signal check_pairs : boolean := false;
+    signal pkt_headers : natural := 0;
+    signal pkt_words_seen : natural := 0;
+    signal pkt_errors : natural := 0;
+    signal fault_headers : natural := 0;
+    signal fault_words : natural := 0;
 begin
     clock <= not clock after CLK_PERIOD/2 when not done else '0';
+
+    pairing : process(clock)
+    begin
+        if rising_edge(clock) and check_pairs then
+            if meta_write = '1' then
+                -- A word committed with its header opens the new packet,
+                -- as in fifo_writer's own pkt_words accounting.
+                if pkt_headers > 0 and pkt_words_seen /= PKT_WORDS then
+                    report "packet " & integer'image(pkt_headers) & " holds " &
+                           integer'image(pkt_words_seen) & " words, expected " &
+                           integer'image(PKT_WORDS) severity error;
+                    pkt_errors <= pkt_errors + 1;
+                end if;
+                pkt_headers <= pkt_headers + 1;
+                if fifo_write = '1' then
+                    pkt_words_seen <= 1;
+                else
+                    pkt_words_seen <= 0;
+                end if;
+                if epoch_gate_fault = '1' then
+                    fault_headers <= fault_headers + 1;
+                end if;
+            elsif fifo_write = '1' then
+                pkt_words_seen <= pkt_words_seen + 1;
+            end if;
+            if fifo_write = '1' and epoch_gate_fault = '1' then
+                fault_words <= fault_words + 1;
+            end if;
+        end if;
+    end process;
 
     dut : entity work.fifo_writer
         generic map (
@@ -108,6 +147,7 @@ begin
             sample_ctrls(i).data_req <= '1';
         end loop;
         wait until rising_edge(clock);
+        check_pairs <= true;
         link_start_toggle <= '1';
         wait until rising_edge(clock);
         wait until link_active = '1';
@@ -122,7 +162,9 @@ begin
         end loop;
         wait until fifo_write = '1';
         wait until falling_edge(clock);
+        -- rx.vhd: the gate's discard indication covers ERROR as well.
         epoch_gate_fault <= '1';
+        discard_active <= '1';
         wait for 1 ns;
         assert abort_active = '1' and fifo_write = '0' and meta_write = '0'
             report "RX epoch gate fault did not immediately fence sample/META writes"
@@ -135,9 +177,34 @@ begin
         assert fault_sticky = "000000"
             report "RX epoch gate fault was misreported as a FIFO no-progress fault"
             severity failure;
+        -- ERROR keeps emitting zero-IQ keepalives: the writer must frame them
+        -- as whole META packets after padding the packet the fault cut, or
+        -- the FX3 starves and the host cancels its URBs.
+        -- Keepalive cadence like rx_clock: one tuple every other cycle.
+        for i in 1 to 10 * PKT_WORDS loop
+            wait until rising_edge(clock);
+            for k in 0 to 1 loop
+                samples(k).data_v <= not samples(k).data_v;
+            end loop;
+            exit when fault_headers >= 3;
+        end loop;
+        assert fault_headers >= 3 and fault_words > 2 * PKT_WORDS
+            report "writer stayed silent during RX epoch gate ERROR: " &
+                   integer'image(fault_headers) & " headers, " &
+                   integer'image(fault_words) & " words"
+            severity failure;
+        assert pkt_errors = 0
+            report "META/sample pairing broken across RX epoch gate ERROR"
+            severity failure;
+        check_pairs <= false;
+        -- Drain the keepalive pipeline inside the fence, so the watchdog
+        -- checks below still see an epoch that never moved a real sample.
         wait until falling_edge(clock);
         samples <= (others => ZERO_SAMPLE);
+        for i in 1 to 3 loop wait until rising_edge(clock); end loop;
+        wait until falling_edge(clock);
         epoch_gate_fault <= '0';
+        discard_active <= '0';
         wait for 1 ns;
         assert abort_active = '0'
             report "RX epoch gate fault abort did not release for recovery"
