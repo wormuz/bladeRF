@@ -11,12 +11,16 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 echo "Checking and initializing submodules..."
 cd "$PROJECT_ROOT"
 if [ -f .gitmodules ]; then
-    # Initialize submodules if not already initialized
-    git submodule init
-
-    # Update submodules to ensure they're checked out
-    git submodule update
-
+    # The FPGA image needs only the AD9361 driver (no-OS, built into the
+    # NIOS application). Host utilities (bladeRF-fsk) are not part of the
+    # gateware, and their submodule URL may point at a local checkout, which
+    # git refuses by default (protocol.file.allow) - that failure used to be
+    # swallowed here on every worktree build. Update only what the build
+    # uses and stop on failure instead of building against a missing tree.
+    if ! git submodule update --init thirdparty/analogdevicesinc/no-OS; then
+        echo "ERROR: submodule thirdparty/analogdevicesinc/no-OS update failed" >&2
+        exit 1
+    fi
     echo "Submodules initialized and updated."
 fi
 cd "$SCRIPT_DIR"
