@@ -1550,6 +1550,7 @@ int sync_rx(struct bladerf_sync *s, void *samples, unsigned num_samples,
                         status = sync_timeout_remaining_ms(
                             call_start_ns, timeout_ms, &wait_timeout_ms);
                         if (status != 0) {
+                            MUTEX_UNLOCK(&b->lock);
                             break;
                         }
                     }
