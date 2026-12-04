@@ -25,5 +25,5 @@ else
 fi
 cc -O1 -Wall -Wextra -Wno-unused-parameter $defs $fl -I"$here/.." \
     "$here/test_sync_rx_discard.c" $objs $extra \
-    -o "$out/test_sync_rx_discard" -lusb-1.0 -lpthread -lm
+    -o "$out/test_sync_rx_discard" "$bld/host/output/libad936x.a" -lusb-1.0 -lpthread -lm
 "$out/test_sync_rx_discard"

@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "host_config.h"
 #include "streaming/metadata.h"
 #include "streaming/sync.h"
 
