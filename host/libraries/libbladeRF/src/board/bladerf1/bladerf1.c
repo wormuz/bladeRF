@@ -2913,6 +2913,21 @@ static int bladerf1_sync_rx(struct bladerf *dev,
     return status;
 }
 
+static int bladerf1_sync_rx_discard(struct bladerf *dev,
+                                    unsigned int num_samples,
+                                    struct bladerf_metadata *metadata,
+                                    unsigned int timeout_ms)
+{
+    struct bladerf1_board_data *board_data = dev->board_data;
+
+    if (!board_data->sync[BLADERF_RX].initialized) {
+        return BLADERF_ERR_INVAL;
+    }
+
+    return sync_rx_discard(&board_data->sync[BLADERF_RX], num_samples,
+                           metadata, timeout_ms);
+}
+
 static int bladerf1_get_timestamp(struct bladerf *dev,
                                   bladerf_direction dir,
                                   bladerf_timestamp *value)
@@ -3641,6 +3656,7 @@ const struct board_fns bladerf1_board_fns = {
     FIELD_INIT(.sync_config, bladerf1_sync_config),
     FIELD_INIT(.sync_tx, bladerf1_sync_tx),
     FIELD_INIT(.sync_rx, bladerf1_sync_rx),
+    FIELD_INIT(.sync_rx_discard, bladerf1_sync_rx_discard),
     FIELD_INIT(.get_timestamp, bladerf1_get_timestamp),
     /* NULL on purpose: the loss counters live in the bladeRF 2 micro
      * gateware. bladerf_get_loss_event_count() answers UNSUPPORTED here

@@ -1163,8 +1163,10 @@ static bool sync_rx_overrun_was_published(uint32_t source_flags)
            (source_flags & ~BLADERF_RF_STREAM_STATUS_FPGA_RX_LOSS) == 0;
 }
 
-int sync_rx(struct bladerf_sync *s, void *samples, unsigned num_samples,
-            struct bladerf_metadata *user_meta, unsigned int timeout_ms)
+static int sync_rx_common(struct bladerf_sync *s, void *samples,
+                          unsigned num_samples,
+                          struct bladerf_metadata *user_meta,
+                          unsigned int timeout_ms, bool discard)
 {
     struct buffer_mgmt *b;
 
@@ -1184,6 +1186,8 @@ int sync_rx(struct bladerf_sync *s, void *samples, unsigned num_samples,
     bool sync_timestamp_valid = false;
     unsigned int samples_returned = 0;
     size_t samples_written_bytes = 0;
+    /* In discard mode samples is NULL and never dereferenced or offset: every
+     * use of samples_dest below is guarded by !discard. */
     uint8_t *samples_dest = (uint8_t*)samples;
     uint8_t *buf_src = NULL;
     unsigned int samples_to_copy = 0;
@@ -1194,7 +1198,7 @@ int sync_rx(struct bladerf_sync *s, void *samples, unsigned num_samples,
     uint64_t rx_epoch_generation = 0;
     uint64_t first_sync_admission_ns = 0;
 
-    if (s == NULL || samples == NULL ||
+    if (s == NULL || (samples == NULL && !discard) ||
         !sample_count_fits_host_buffer(num_samples)) {
         log_debug("Invalid sample buffer or size passed to %s\n",
                   __FUNCTION__);
@@ -1660,7 +1664,9 @@ int sync_rx(struct bladerf_sync *s, void *samples, unsigned num_samples,
                 samples_to_copy = uint_min(num_samples - samples_returned,
                                            samples_per_buffer - b->partial_off);
 
-                if (s->stream_config.format == BLADERF_FORMAT_SC16_Q11_PACKED) {
+                if (discard) {
+                    /* Accounting only: no copy, no destination pointer. */
+                } else if (s->stream_config.format == BLADERF_FORMAT_SC16_Q11_PACKED) {
                     uint8_t *meta_sample_ptr = buf_src + samples2bytes(s, b->partial_off);
                     int16_t *dest_ptr = (int16_t *)(samples_dest +
                         2 * sizeof(int16_t) * samples_returned);
@@ -2028,14 +2034,17 @@ int sync_rx(struct bladerf_sync *s, void *samples, unsigned num_samples,
                                 metadata_get_rx_clipping_flags(
                                     s->meta.curr_msg);
 
-                            const size_t bytes_to_copy =
-                                samples2bytes(s, samples_to_copy);
-                            memcpy(samples_dest + samples2bytes(s, samples_returned),
-                                   s->meta.curr_msg +
-                                        METADATA_HEADER_SIZE +
-                                        samples2bytes(s, s->meta.curr_msg_off),
-                                   bytes_to_copy);
-                            samples_written_bytes += bytes_to_copy;
+                            if (!discard) {
+                                const size_t bytes_to_copy =
+                                    samples2bytes(s, samples_to_copy);
+                                memcpy(samples_dest +
+                                           samples2bytes(s, samples_returned),
+                                       s->meta.curr_msg +
+                                            METADATA_HEADER_SIZE +
+                                            samples2bytes(s, s->meta.curr_msg_off),
+                                       bytes_to_copy);
+                                samples_written_bytes += bytes_to_copy;
+                            }
 
                             samples_returned += samples_to_copy;
                             if (!copied_data &&
@@ -2175,9 +2184,11 @@ int sync_rx(struct bladerf_sync *s, void *samples, unsigned num_samples,
                         samples2bytes(s, pkt_len_dwords);
                     samples_returned = pkt_len_dwords;
                     user_meta->actual_count = pkt_len_dwords;
-                    memcpy(samples_dest, buf_src + METADATA_HEADER_SIZE,
-                           bytes_to_copy);
-                    samples_written_bytes += bytes_to_copy;
+                    if (!discard) {
+                        memcpy(samples_dest, buf_src + METADATA_HEADER_SIZE,
+                               bytes_to_copy);
+                        samples_written_bytes += bytes_to_copy;
+                    }
                 }
 
                 /* PACKET_META carries one timestamp and flag set for one
@@ -2685,6 +2696,20 @@ static inline int handle_tx_parameters(struct bladerf_metadata *user_meta,
     }
 
     return 0;
+}
+
+int sync_rx(struct bladerf_sync *s, void *samples, unsigned num_samples,
+            struct bladerf_metadata *user_meta, unsigned int timeout_ms)
+{
+    return sync_rx_common(s, samples, num_samples, user_meta, timeout_ms,
+                          false);
+}
+
+int sync_rx_discard(struct bladerf_sync *s, unsigned num_samples,
+                    struct bladerf_metadata *user_meta,
+                    unsigned int timeout_ms)
+{
+    return sync_rx_common(s, NULL, num_samples, user_meta, timeout_ms, true);
 }
 
 int sync_tx(struct bladerf_sync *s,

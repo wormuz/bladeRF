@@ -2400,6 +2400,19 @@ int bladerf_sync_rx(struct bladerf *dev,
     return dev->board->sync_rx(dev, samples, num_samples, metadata, timeout_ms);
 }
 
+int bladerf_sync_rx_discard(struct bladerf *dev,
+                            unsigned int num_samples,
+                            struct bladerf_metadata *metadata,
+                            unsigned int timeout_ms)
+{
+    CHECK_NULL(dev);
+    if (dev->board->sync_rx_discard == NULL) {
+        return BLADERF_ERR_UNSUPPORTED;
+    }
+    return dev->board->sync_rx_discard(dev, num_samples, metadata,
+                                       timeout_ms);
+}
+
 int bladerf_get_timestamp(struct bladerf *dev,
                           bladerf_direction dir,
                           bladerf_timestamp *timestamp)

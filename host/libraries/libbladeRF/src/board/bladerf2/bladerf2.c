@@ -6512,6 +6512,23 @@ static int bladerf2_sync_rx(struct bladerf *dev,
                    metadata, timeout_ms);
 }
 
+static int bladerf2_sync_rx_discard(struct bladerf *dev,
+                                    unsigned int num_samples,
+                                    struct bladerf_metadata *metadata,
+                                    unsigned int timeout_ms)
+{
+    CHECK_BOARD_STATE(STATE_INITIALIZED);
+
+    struct bladerf2_board_data *board_data = dev->board_data;
+
+    if (!board_data->sync[BLADERF_RX].initialized) {
+        RETURN_INVAL("sync rx discard", "not initialized");
+    }
+
+    return sync_rx_discard(&board_data->sync[BLADERF_RX], num_samples,
+                           metadata, timeout_ms);
+}
+
 static int bladerf2_get_timestamp(struct bladerf *dev,
                                   bladerf_direction dir,
                                   bladerf_timestamp *value)
@@ -7724,6 +7741,7 @@ struct board_fns const bladerf2_board_fns = {
     FIELD_INIT(.sync_config, bladerf2_sync_config),
     FIELD_INIT(.sync_tx, bladerf2_sync_tx),
     FIELD_INIT(.sync_rx, bladerf2_sync_rx),
+    FIELD_INIT(.sync_rx_discard, bladerf2_sync_rx_discard),
     FIELD_INIT(.get_timestamp, bladerf2_get_timestamp),
     FIELD_INIT(.get_loss_event_count, bladerf2_get_loss_event_count),
     FIELD_INIT(.load_fpga, bladerf2_load_fpga),

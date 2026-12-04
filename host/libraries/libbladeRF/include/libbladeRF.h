@@ -3354,6 +3354,30 @@ int CALL_CONV bladerf_sync_rx(struct bladerf *dev,
                               struct bladerf_metadata *metadata,
                               unsigned int timeout_ms);
 
+/**
+ * Read and throw away samples from the RX sync interface without copying them
+ * to a user buffer.
+ *
+ * Behaves exactly like bladerf_sync_rx() for everything except the copy:
+ * metadata headers are parsed, timestamps, the RX epoch filter, overrun
+ * detection and ring advancement are unchanged, and `metadata` (timestamp,
+ * actual_count, status) is filled as bladerf_sync_rx() would. Use it to keep
+ * the ring from overflowing between captures at no memcpy cost.
+ *
+ * @param       dev         Device handle
+ * @param       num_samples Number of samples to discard (same alignment rules
+ *                          as bladerf_sync_rx())
+ * @param[inout] metadata   Metadata, required for the _META formats
+ * @param       timeout_ms  Timeout in milliseconds (0 = no timeout)
+ *
+ * @return 0 on success, or a value from \ref RETCODES list on failures.
+ */
+API_EXPORT
+int CALL_CONV bladerf_sync_rx_discard(struct bladerf *dev,
+                                      unsigned int num_samples,
+                                      struct bladerf_metadata *metadata,
+                                      unsigned int timeout_ms);
+
 
 /** @} (End of FN_STREAMING_SYNC) */
 
