@@ -374,6 +374,13 @@ int sync_rx(struct bladerf_sync *sync,
             struct bladerf_metadata *metadata,
             unsigned int timeout_ms);
 
+/* Same accounting as sync_rx (META parsing, timestamps, epoch filter, overrun,
+ * ring advance) but no copy into a caller buffer. */
+int sync_rx_discard(struct bladerf_sync *sync,
+                    unsigned int num_samples,
+                    struct bladerf_metadata *metadata,
+                    unsigned int timeout_ms);
+
 int sync_tx(struct bladerf_sync *sync,
             void const *samples,
             unsigned int num_samples,

@@ -589,6 +589,10 @@ struct board_fns {
                    unsigned int num_samples,
                    struct bladerf_metadata *metadata,
                    unsigned int timeout_ms);
+    int (*sync_rx_discard)(struct bladerf *dev,
+                           unsigned int num_samples,
+                           struct bladerf_metadata *metadata,
+                           unsigned int timeout_ms);
     int (*get_timestamp)(struct bladerf *dev,
                          bladerf_direction dir,
                          bladerf_timestamp *timestamp);
