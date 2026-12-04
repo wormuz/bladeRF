@@ -151,6 +151,18 @@ struct lusb_stream_data {
     uint64_t *tx_generation;             /* TX admission generation per slot */
     bool *tx_lease_active;               /* Host TX lease until callback retires */
 
+    /* RX zero-copy transport. Each transfer slot owns one usbfs-mmap buffer
+     * (libusb_dev_mem_alloc), so the kernel neither allocates, zeroes nor
+     * copies_to_user a URB buffer per completion. The ring buffer a slot was
+     * submitted for is kept in dest[] and filled by one memcpy in the
+     * completion callback. A slot whose dev_mem allocation failed (usbfs
+     * budget, unsupported backend) has bounce[i] == NULL and submits the ring
+     * buffer directly, exactly as before. */
+    unsigned char **bounce;              /* dev_mem buffer per slot, or NULL */
+    void **dest;                         /* ring buffer of the in-flight slot, or NULL */
+    size_t bounce_len;                   /* bytes of each bounce buffer */
+    bool bounce_tried;                   /* dev_mem allocation attempted for this stream */
+
    /* Warn the first time we get a transfer callback out of order.
     * This shouldn't happen normally, but we've seen it intermittently on
     * libusb 1.0.19 for Windows. Further investigation required...
@@ -1705,8 +1717,21 @@ static void LIBUSB_CALL lusb_stream_cb(struct libusb_transfer *transfer)
                 stream_data->tx_generation[transfer_i];
         }
         if ((stream->layout & BLADERF_DIRECTION_MASK) == BLADERF_RX) {
+            void *rx_buf = transfer->buffer;
+
+            if (stream_data->dest[transfer_i] != NULL) {
+                /* The completed bytes sit in this slot's dev_mem buffer;
+                 * deliver them in the ring buffer the transfer was submitted
+                 * for. The slot is reused only after this copy. */
+                rx_buf = stream_data->dest[transfer_i];
+                if (transfer->actual_length > 0 &&
+                    (size_t)transfer->actual_length <= stream_data->bounce_len) {
+                    memcpy(rx_buf, transfer->buffer,
+                           (size_t)transfer->actual_length);
+                }
+            }
             next_buffer = async_rx_process_buffer(
-                stream, &metadata, transfer->buffer,
+                stream, &metadata, rx_buf,
                 (size_t)transfer->actual_length);
         } else if (stream->format == BLADERF_FORMAT_PACKET_META) {
             /* Call user callback requesting more data to transmit */
@@ -1910,14 +1935,25 @@ static int submit_transfer(struct bladerf_stream *stream, void *buffer,
     }
 
     assert(bytes_per_buffer <= INT_MAX);
-    libusb_fill_bulk_transfer(transfer,
+    {
+        const size_t slot = stream_data->i;
+        void *wire = buffer;
+
+        stream_data->dest[slot] = NULL;
+        if (ep == SAMPLE_EP_IN && stream_data->bounce[slot] != NULL &&
+            len <= stream_data->bounce_len) {
+            stream_data->dest[slot] = buffer;
+            wire = stream_data->bounce[slot];
+        }
+        libusb_fill_bulk_transfer(transfer,
                               lusb->handle,
                               ep,
-                              buffer,
+                              wire,
                               (int)len,
                               lusb_stream_cb,
                               stream,
                               stream->transfer_timeout);
+    }
 
     prev_idx = stream_data->i;
     stream_data->transfer_status[stream_data->i] = TRANSFER_IN_FLIGHT;
@@ -2042,6 +2078,10 @@ static int lusb_init_stream(void *driver, struct bladerf_stream *stream,
     stream_data->transfer_status = NULL;
     stream_data->tx_generation = NULL;
     stream_data->tx_lease_active = NULL;
+    stream_data->bounce = NULL;
+    stream_data->dest = NULL;
+    stream_data->bounce_len = 0;
+    stream_data->bounce_tried = false;
     stream_data->num_transfers = num_transfers;
     stream_data->num_avail = 0;
     stream_data->i = 0;
@@ -2091,6 +2131,14 @@ static int lusb_init_stream(void *driver, struct bladerf_stream *stream,
         goto error;
     }
 
+    stream_data->bounce = calloc(num_transfers, sizeof(unsigned char *));
+    stream_data->dest = calloc(num_transfers, sizeof(void *));
+    if (stream_data->bounce == NULL || stream_data->dest == NULL) {
+        log_error("Failed to allocate libusb RX bounce arrays\n");
+        status = BLADERF_ERR_MEM;
+        goto error;
+    }
+
     /* Create the libusb transfers */
     for (i = 0; i < stream_data->num_transfers; i++) {
         stream_data->transfers[i] = libusb_alloc_transfer(0);
@@ -2118,6 +2166,8 @@ error:
         free(stream_data->transfer_status);
         free(stream_data->tx_generation);
         free(stream_data->tx_lease_active);
+        free(stream_data->bounce);
+        free(stream_data->dest);
         free(stream_data->transfers);
         free(stream_data);
         stream->backend_data = NULL;
@@ -2215,6 +2265,30 @@ static int lusb_stream(void *driver, struct bladerf_stream *stream,
             mark_stream_done(stream);
             MUTEX_UNLOCK(&stream->lock);
             return status;
+        }
+
+        /* One dev_mem buffer per transfer slot, once per stream object.
+         * usbfs charges each mmap against usbfs_memory_mb, so only the
+         * in-flight pool (num_transfers) is mapped, never the whole ring.
+         * NULL (budget exhausted or backend without dev_mem) leaves that
+         * slot on the direct ring-buffer path. */
+        if (!stream_data->bounce_tried) {
+            const size_t len = async_stream_buf_bytes(stream);
+            size_t mapped = 0;
+
+            stream_data->bounce_tried = true;
+            stream_data->bounce_len = len;
+            for (i = 0; i < stream_data->num_transfers; i++) {
+                stream_data->bounce[i] =
+                    libusb_dev_mem_alloc(lusb->handle, len);
+                if (stream_data->bounce[i] == NULL) {
+                    break;
+                }
+                mapped++;
+            }
+            log_debug("RX usbfs zero-copy: %zu of %zu transfer buffers "
+                      "mapped (%zu bytes each)\n", mapped,
+                      stream_data->num_transfers, len);
         }
     }
 
@@ -2525,9 +2599,23 @@ static int lusb_deinit_stream(void *driver, struct bladerf_stream *stream)
         }
         libusb_free_transfer(stream_data->transfers[i]);
         stream_data->transfers[i] = NULL;
+        /* Unmap while the device handle is still open. A slot that is not
+         * back in the pool may still be owned by the kernel: leave its
+         * mapping to be released with the handle rather than pull it out
+         * from under an URB. */
+        if (stream_data->bounce[i] != NULL &&
+            (stream_data->transfer_status[i] == TRANSFER_AVAIL ||
+             stream_data->transfer_status[i] == TRANSFER_UNINITIALIZED)) {
+            (void)libusb_dev_mem_free(lusb_backend(stream->dev)->handle,
+                                      stream_data->bounce[i],
+                                      stream_data->bounce_len);
+        }
+        stream_data->bounce[i] = NULL;
         stream_data->transfer_status[i] = TRANSFER_UNINITIALIZED;
     }
 
+    free(stream_data->bounce);
+    free(stream_data->dest);
     free(stream_data->transfers);
     free(stream_data->transfer_status);
     free(stream_data->tx_generation);
