@@ -2286,7 +2286,7 @@ static int lusb_stream(void *driver, struct bladerf_stream *stream,
                 }
                 mapped++;
             }
-            log_debug("RX usbfs zero-copy: %zu of %zu transfer buffers "
+            log_info("RX usbfs zero-copy: %zu of %zu transfer buffers "
                       "mapped (%zu bytes each)\n", mapped,
                       stream_data->num_transfers, len);
         }
