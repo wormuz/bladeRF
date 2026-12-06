@@ -846,7 +846,7 @@ int async_submit_stream_buffer(struct bladerf_stream *stream,
                     status = 0;
                 } else {
                     status = BLADERF_ERR_TIMEOUT;
-                    log_debug("%s: %u ms timeout expired",
+                    log_warning("%s: %u ms timeout expired",
                               __FUNCTION__, timeout_ms);
                     goto error;
                 }
@@ -949,7 +949,7 @@ void async_deinit_stream(struct bladerf_stream *stream)
         }
 
         if ((wait_seconds % 5) == 0) {
-            log_debug("async_deinit_stream: waiting for terminal state=%d stream=%p (%u s)\n",
+            log_warning("async_deinit_stream: waiting for terminal state=%d stream=%p (%u s)\n",
                       (int)state, (void *)stream, wait_seconds);
         }
         log_verbose( "Stream not done...\n" );

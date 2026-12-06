@@ -1068,10 +1068,10 @@ static int lusb_get_speed(void *driver,
         *device_speed = BLADERF_DEVICE_SPEED_UNKNOWN;
 
         if (speed == LIBUSB_SPEED_FULL) {
-            log_debug("Full speed connection is not suppored.\n");
+            log_warning("Full speed connection is not suppored.\n");
             status = BLADERF_ERR_UNSUPPORTED;
         } else if (speed == LIBUSB_SPEED_LOW) {
-            log_debug("Low speed connection is not supported.\n");
+            log_warning("Low speed connection is not supported.\n");
             status = BLADERF_ERR_UNSUPPORTED;
         } else {
             log_debug("Unknown/unexpected device speed (%d)\n", speed);
@@ -1154,7 +1154,7 @@ static int lusb_control_transfer(void *driver,
     if (status >= 0 && (uint32_t)status == buffer_len) {
         status = 0;
     } else {
-        log_debug("%s failed: status = %d\n", __FUNCTION__, status);
+        log_warning("%s failed: status = %d\n", __FUNCTION__, status);
     }
 
     return error_conv(status);

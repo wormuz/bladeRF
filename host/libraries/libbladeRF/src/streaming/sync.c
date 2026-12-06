@@ -1441,7 +1441,7 @@ static int sync_rx_common(struct bladerf_sync *s, void *samples,
                         skipped++;
                     }
                     if (skipped != 0) {
-                        log_debug("%s: skipped %u rejected RX ring slot%s "
+                        log_warning("%s: skipped %u rejected RX ring slot%s "
                                   "from=%u to=%u expected_seq=%u stop_dropped=%u "
                                   "stop_state=%u stop_seq=%u\n",
                                   __FUNCTION__, skipped,
@@ -1453,7 +1453,7 @@ static int sync_rx_common(struct bladerf_sync *s, void *samples,
                                       ? b->buffer_seq[b->cons_i] : 0);
                     }
                     if (sync_worker_reanchor_rx_consumer_to_oldest(s)) {
-                        log_debug("%s: re-anchored consumer to oldest RX "
+                        log_warning("%s: re-anchored consumer to oldest RX "
                                   "sequence=%u buffer=%u state=%u "
                                   "expected_seq=%u after %u rejected slots "
                                   "(ring=%u)\n", __FUNCTION__,
@@ -1536,7 +1536,7 @@ static int sync_rx_common(struct bladerf_sync *s, void *samples,
                     b->stale_pending = false;
 
                     if (dropped != 0) {
-                        log_debug("%s: dropped %u stale buffer%s after "
+                        log_warning("%s: dropped %u stale buffer%s after "
                                   "overrun\n", __FUNCTION__, dropped,
                                   1 == dropped ? "" : "s");
                     }
@@ -2564,7 +2564,7 @@ static int advance_tx_buffer(struct bladerf_sync *s, struct buffer_mgmt *b,
             }
             s->state = SYNC_STATE_BUFFER_READY;
 
-            log_debug("%s: Failed to submit buf[%u].\n", __FUNCTION__, idx);
+            log_warning("%s: Failed to submit buf[%u].\n", __FUNCTION__, idx);
             return status;
        }
     } else {

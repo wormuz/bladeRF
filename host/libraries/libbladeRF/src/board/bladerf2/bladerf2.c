@@ -2493,7 +2493,7 @@ static int bladerf2_set_sample_rate(struct bladerf *dev,
 
         if (plan.enter_4x) {
             bool tx_quad_was_manual = board_data->phy->manual_tx_quad_cal_en;
-            log_debug("%s: enabling 4x decimation/interpolation filters\n",
+            log_info("%s: enabling 4x decimation/interpolation filters\n",
                       __FUNCTION__);
 
             /* DEC4 validates only from a rate whose clock chain leaves
@@ -2582,7 +2582,7 @@ static int bladerf2_set_sample_rate(struct bladerf *dev,
      * it is valid with the 4x filters still active and after they are
      * cleared. */
     if (plan.leave_4x) {
-        log_debug("%s: disabling 4x decimation/interpolation filters\n",
+        log_info("%s: disabling 4x decimation/interpolation filters\n",
                   __FUNCTION__);
 
         CHECK_STATUS(rfic->set_sample_rate(
@@ -4275,7 +4275,7 @@ static int bladerf2_quick_tune_profile_check(struct bladerf *dev,
                   BLADERF_CAP_FASTLOCK_PROFILE_UPLOAD) ||
         dev->backend->fastlock_profile_read == NULL ||
         dev->backend->fastlock_profile_write == NULL) {
-        log_debug("This FPGA version (%u.%u.%u) does not support fastlock "
+        log_info("This FPGA version (%u.%u.%u) does not support fastlock "
                   "profile upload.\n",
                   board_data->fpga_version.major,
                   board_data->fpga_version.minor,
@@ -6908,7 +6908,7 @@ static int bladerf2_set_tuning_mode(struct bladerf *dev,
     bladerf_rfic_init_state init_state;
     int status;
 
-    log_debug("%s: New tuning mode: %s\n", __FUNCTION__, tuningmode2str(mode));
+    log_info("%s: New tuning mode: %s\n", __FUNCTION__, tuningmode2str(mode));
 
     switch (mode) {
         case BLADERF_TUNING_MODE_HOST:
