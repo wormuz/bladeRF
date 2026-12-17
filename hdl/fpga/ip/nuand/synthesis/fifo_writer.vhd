@@ -1602,8 +1602,11 @@ begin
             overflow_detected <= '0';
         elsif( rising_edge( clock ) ) then
             overflow_detected <= '0';
+            -- Fenced zero-IQ keepalives that meet a full FIFO are the
+            -- intentional epoch fence, not a loss (same rule as HOLDOFF below).
             if( enable = '1' and in_samples(in_samples'low).data_v = '1' and
-                fifo_full = '1' and fifo_current.fifo_clear = '0' ) then
+                fifo_full = '1' and fifo_current.fifo_clear = '0' and
+                rx_epoch_discard_active = '0' ) then
                 overflow_detected <= '1';
             end if;
             -- A sample that arrives while the writer waits in HOLDOFF for

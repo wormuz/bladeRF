@@ -334,6 +334,29 @@ begin
             severity failure;
         report "phase G ok";
 
+        -- Phase H: the gate keeps sending zero-IQ keepalives (data_v = '1')
+        -- through an epoch fence; a full FIFO drops them. That drop is the
+        -- intentional fence, not a loss (sdr-scanner live411/412: every
+        -- fpga_rx_loss_counter event followed a retune under a 186-236 ms
+        -- USB stall). Control: fence released, the same full FIFO counts.
+        c0 := ovf_count;
+        discard_active <= '1';
+        ticks(4);
+        fifo_full <= '1';
+        ticks(400);
+        assert ovf_count = c0
+            report "phase H: full-FIFO drop counted during epoch discard: " &
+                   integer'image(to_integer(c0)) & " -> " &
+                   integer'image(to_integer(ovf_count))
+            severity failure;
+        discard_active <= '0';
+        ticks(50);
+        assert ovf_count > c0
+            report "phase H: control failed, full FIFO not counted after discard released"
+            severity failure;
+        fifo_full <= '0';
+        report "phase H ok";
+
         report "fifo_writer_holdoff_loss_tb: PASS" severity note;
         done <= true;
         wait;
