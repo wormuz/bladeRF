@@ -54,6 +54,7 @@
 
 #include "ad936x.h"
 #include "ad936x_helpers.h"
+#include "rx_loss_counter_policy.h"
 #include "axi_adc_core.h"
 
 #include "driver/fpga_trigger.h"
@@ -1743,11 +1744,15 @@ static int bladerf2_enable_module(struct bladerf *dev,
          * not on every lane enable. If the other direction is already live,
          * preserve the counter value before changing this lane so earlier
          * losses are not attributed to the new stream. */
-        if (other_direction_active && rx_first_enable &&
+        enum bladerf2_rx_loss_baseline_point const rx_baseline_point =
+            bladerf2_rx_loss_baseline_point(rx_first_enable,
+                                            other_direction_active);
+        if (rx_baseline_point == BLADERF2_RX_LOSS_BASELINE_BEFORE_ENABLE &&
             dev->board->get_loss_event_count != NULL) {
             rx_baseline_status = dev->board->get_loss_event_count(
                 dev, BLADERF_RX, &rx_loss_count_baseline);
-        } else if (other_direction_active && rx_first_enable) {
+        } else if (rx_baseline_point ==
+                   BLADERF2_RX_LOSS_BASELINE_BEFORE_ENABLE) {
             rx_baseline_status = BLADERF_ERR_UNSUPPORTED;
         }
         if (other_direction_active && tx_first_enable &&
@@ -1780,7 +1785,7 @@ static int bladerf2_enable_module(struct bladerf *dev,
          * of 0 reported losses accumulated by an earlier session as a loss
          * of this one (sdr-scanner live414: every fpga_rx_loss_counter event
          * followed a stream restart, counter 914 / 3884 / 3825). */
-        if (rx_first_enable && !other_direction_active &&
+        if (rx_baseline_point == BLADERF2_RX_LOSS_BASELINE_AFTER_ENABLE &&
             dev->board->get_loss_event_count != NULL) {
             status = dev->board->get_loss_event_count(
                 dev, BLADERF_RX, &rx_loss_count_baseline);

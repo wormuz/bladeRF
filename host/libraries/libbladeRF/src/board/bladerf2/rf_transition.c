@@ -77,6 +77,7 @@ static void _test_rx_transition_late_observation(const char *stage)
 #include "rx_spatial_fir_policy.h"
 #include "streaming/metadata.h"
 #include "streaming/sync.h"
+#include "rx_loss_counter_policy.h"
 
 /* Byte-exact with sdrscanner/driver/tuner_fault.py::FAULT_REGS and
  * sdrscanner/hs_sweep/rf_transaction_trace.py -- same register map
@@ -3135,18 +3136,13 @@ static void *rx_fault_monitor_task(void *arg)
                         board_data->rf_transition_certified_epoch_id);
                 MUTEX_UNLOCK(&board_data->rx_async_epoch_lock);
                 if (loss_observation_current) {
-                    if (!board_data->rx_fpga_loss_count_valid) {
-                        board_data->rx_fpga_loss_count_last = rx_loss_count;
-                        board_data->rx_fpga_loss_count_valid = true;
-                    } else if (rx_loss_count <
-                               board_data->rx_fpga_loss_count_last) {
-                        board_data->rx_fpga_loss_count_last = rx_loss_count;
-                        counter_reset = true;
-                    } else if (rx_loss_count >
-                               board_data->rx_fpga_loss_count_last) {
-                        board_data->rx_fpga_loss_count_last = rx_loss_count;
-                        report_loss = true;
-                    }
+                    enum bladerf2_rx_loss_observation const obs =
+                        bladerf2_rx_loss_observe(
+                            &board_data->rx_fpga_loss_count_last,
+                            &board_data->rx_fpga_loss_count_valid,
+                            rx_loss_count);
+                    counter_reset = obs == BLADERF2_RX_LOSS_COUNTER_RESET;
+                    report_loss = obs == BLADERF2_RX_LOSS_REPORT;
                 }
             });
             if (report_loss) {
