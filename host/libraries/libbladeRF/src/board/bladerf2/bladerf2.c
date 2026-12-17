@@ -1772,6 +1772,22 @@ static int bladerf2_enable_module(struct bladerf *dev,
         if (status != 0) {
             return bladerf2_fail_module_enable(dev, ch, status, false);
         }
+        /* With the other direction idle the FX3 resets the sample domain
+         * only when both RX_EN and TX_EN GPIOs were low, so the RX loss
+         * counter is not guaranteed to be zero here. Read it after
+         * enable_module (after any such reset) and before START, while the
+         * writer is ARMED with its FIFO in clear and cannot count. A baseline
+         * of 0 reported losses accumulated by an earlier session as a loss
+         * of this one (sdr-scanner live414: every fpga_rx_loss_counter event
+         * followed a stream restart, counter 914 / 3884 / 3825). */
+        if (rx_first_enable && !other_direction_active &&
+            dev->board->get_loss_event_count != NULL) {
+            status = dev->board->get_loss_event_count(
+                dev, BLADERF_RX, &rx_loss_count_baseline);
+            if (status != 0) {
+                return bladerf2_fail_module_enable(dev, ch, status, false);
+            }
+        }
         if (!BLADERF_CHANNEL_IS_TX(ch)) {
             status = bladerf2_update_channel_enable_masks(dev, board_data);
             if (status != 0) {
