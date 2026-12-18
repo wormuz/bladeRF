@@ -807,6 +807,12 @@ begin
             -- live418: 10 of 181 sessions, loss counts 1861..27446 in steps
             -- of ~1900). With the reserve the epoch opens with at least half
             -- the FIFO free.
+            -- Limit: if the writer is still held by the reserve on the clock
+            -- the fence ends, the packet starts two clocks later and the first
+            -- two samples of the epoch are not written. The META timestamp
+            -- is that of the first written sample, so the delivered stream
+            -- has no gap and the loss counter does not move (GHDL: first
+            -- valid 9012, first META and first written sample 9014).
             if( rx_epoch_discard_active = '1' ) then
                 fence_reserve_v := FIFO_MAX / 2;
             else
