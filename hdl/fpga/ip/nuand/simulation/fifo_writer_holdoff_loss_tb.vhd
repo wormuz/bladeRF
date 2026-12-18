@@ -357,6 +357,35 @@ begin
         fifo_full <= '0';
         report "phase H ok";
 
+        -- Phase I: under the epoch fence the keepalives may only use the lower
+        -- half of the FIFO. USEDW_ROOM is above half fill with a DMA block of
+        -- room: without the fence the writer keeps writing (phase G); under it
+        -- the writer stops after the open packet, so the epoch opens with room
+        -- (sdr-scanner live418: FIFO left full by the fence, every packet
+        -- boundary after it dropped a DMA buffer of samples). Releasing the
+        -- fence resumes the stream without a counted loss.
+        fifo_usedw <= std_logic_vector(to_unsigned(USEDW_ROOM, fifo_usedw'length));
+        ticks(3000);
+        c0 := ovf_count;
+        discard_active <= '1';
+        ticks(3000);
+        w0 := writes_total;
+        ticks(9000);
+        assert writes_total = w0
+            report "phase I: keepalives written above half fill under the fence: " &
+                   integer'image(writes_total - w0)
+            severity failure;
+        discard_active <= '0';
+        ticks(3000);
+        assert writes_total > w0
+            report "phase I: writes did not resume after the fence" severity failure;
+        assert ovf_count = c0
+            report "phase I: loss counted across the fence: " &
+                   integer'image(to_integer(c0)) & " -> " &
+                   integer'image(to_integer(ovf_count))
+            severity failure;
+        report "phase I ok";
+
         report "fifo_writer_holdoff_loss_tb: PASS" severity note;
         done <= true;
         wait;

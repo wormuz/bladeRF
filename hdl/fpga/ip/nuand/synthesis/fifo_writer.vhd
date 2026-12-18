@@ -131,6 +131,7 @@ architecture simple of fifo_writer is
     signal dma_buf_size        : natural range DMA_BUF_SIZE_HS to DMA_BUF_SIZE_SS := DMA_BUF_SIZE_SS;
 
     signal fifo_enough         : boolean   := false;
+    signal discard_active_r    : std_logic := '0';
     signal overflow_detected   : std_logic := '0';
 
     -- Speed Latch & Monitor: FX3 samples USB speed once per RF-link epoch
@@ -773,6 +774,7 @@ begin
         -- 0bb5f16d).
         constant DWORDS_PER_WRITE : natural := FIFO_DATA_WIDTH / 32;
         constant META_MAX    : natural := 2**meta_fifo_usedw'length;
+        variable fence_reserve_v : natural range 0 to FIFO_MAX / 2 := 0;
         variable fifo_used_v : unsigned(fifo_usedw'length downto 0) := (others => '0');
         variable meta_fifo_used_v : unsigned(meta_fifo_usedw'length downto 0) := (others => '0');
     begin
@@ -797,7 +799,20 @@ begin
             meta_fifo_used_v := unsigned(meta_fifo_full & meta_fifo_usedw);
             meta_fifo_used_v_r <= meta_fifo_used_v;
 
-            if( fifo_full = '0' and ((FIFO_MAX - fifo_used_v_r) > ( dma_buf_size / DWORDS_PER_WRITE )) and
+            -- Epoch fence: the gate's zero-IQ keepalives are disposable, so
+            -- they may only use the lower half of the FIFO. A reader that
+            -- stalls under the fence used to leave the FIFO full of them; the
+            -- epoch then opened with no room for a DMA buffer and every
+            -- packet boundary dropped a buffer of real samples (sdr-scanner
+            -- live418: 10 of 181 sessions, loss counts 1861..27446 in steps
+            -- of ~1900). With the reserve the epoch opens with at least half
+            -- the FIFO free.
+            if( rx_epoch_discard_active = '1' ) then
+                fence_reserve_v := FIFO_MAX / 2;
+            else
+                fence_reserve_v := 0;
+            end if;
+            if( fifo_full = '0' and ((FIFO_MAX - fifo_used_v_r) > ( dma_buf_size / DWORDS_PER_WRITE ) + fence_reserve_v) and
                 ( ( meta_en = '1' and meta_fifo_full = '0' and ( META_MAX - 4 ) > meta_fifo_used_v_r )
                    or (meta_en = '0') ) ) then
                 fifo_enough <= true;
@@ -1602,6 +1617,9 @@ begin
             overflow_detected <= '0';
         elsif( rising_edge( clock ) ) then
             overflow_detected <= '0';
+            -- The room check drops its fence reserve one clock after the fence
+            -- ends; HOLDOFF on that clock is the fence's tail, not a loss.
+            discard_active_r <= rx_epoch_discard_active;
             -- Fenced zero-IQ keepalives that meet a full FIFO are the
             -- intentional epoch fence, not a loss (same rule as HOLDOFF below).
             if( enable = '1' and in_samples(in_samples'low).data_v = '1' and
@@ -1625,7 +1643,8 @@ begin
                 fifo_current.in_samples_r(fifo_current.in_samples_r'low).data_v = '1' and
                 fifo_current.state = HOLDOFF and not fifo_enough and
                 fifo_current.fifo_clear = '0' and
-                rx_epoch_discard_active = '0' ) then
+                rx_epoch_discard_active = '0' and
+                discard_active_r = '0' ) then
                 overflow_detected <= '1';
             end if;
         end if;
