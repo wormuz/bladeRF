@@ -15,7 +15,7 @@
 --   23:16  commit tag
 --
 -- If one capture carries both a write and a commit edge, the write is issued
--- first and the commit two cycles later, so the commit takes the new word
+-- first and the commit three cycles later, so the commit takes the new word
 -- and its identity flag. The echo bits change only after the datapath has
 -- taken the action, so a
 -- status snapshot with the new echo also carries the new bank state.
@@ -90,6 +90,7 @@ architecture rtl of rx_spatial_fir_controller is
     signal wr_data_q       : std_logic_vector(31 downto 0) := (others => '0');
     signal commit_req      : std_logic := '0';
     signal commit_p        : std_logic := '0';
+    signal commit_p2       : std_logic := '0';
     signal commit_q        : std_logic := '0';
     signal commit_tag_q    : unsigned(7 downto 0) := (others => '0');
     signal force_q         : std_logic := '0';
@@ -151,6 +152,7 @@ begin
             wr_data_q    <= (others => '0');
             commit_req   <= '0';
             commit_p     <= '0';
+            commit_p2    <= '0';
             commit_q     <= '0';
             commit_tag_q <= (others => '0');
             force_q      <= '0';
@@ -161,17 +163,19 @@ begin
             last_idx     <= (others => '0');
         elsif rising_edge(rx_clock) then
             -- rx_spatial_fir's shadow -> S1 hold waiver needs these apart:
-            -- one capture issues the write first and the commit two cycles
+            -- one capture issues the write first and the commit three cycles
             -- later, and captures are a full handshake apart.
             assert not (wr_en_q = '1' and commit_q = '1')
                 report "rx_spatial_fir_controller: write and commit together"
                 severity failure;
             wr_en_q    <= '0';
             commit_req <= '0';
-            -- Two edges after the write: rx_spatial_fir compares each
-            -- shadow word with its identity one edge after the write lands.
+            -- Three edges after the write: rx_spatial_fir compares each
+            -- shadow word with its identity one edge after the write lands
+            -- and registers the all-identity flag one edge after that.
             commit_p   <= commit_req;
-            commit_q   <= commit_p;
+            commit_p2  <= commit_p;
+            commit_q   <= commit_p2;
 
             -- Echo follows the action: write lands in the shadow on the edge
             -- after wr_en_q, commit in the bank on the edge after commit_q.

@@ -154,8 +154,9 @@ architecture rtl of rx_spatial_fir is
     -- Banks
     signal shadow          : coef_word_t := identity_bank;
     signal shadow_word_id  : std_logic_vector(NCOEF-1 downto 0) := (others => '1');
-    signal shadow_all_id   : std_logic;
+    signal shadow_all_id   : std_logic := '1';
     signal wr_en_d         : std_logic := '0';
+    signal wr_en_d2        : std_logic := '0';
     signal act_identity    : std_logic := '1';
     signal act_tag         : unsigned(7 downto 0) := (others => '0');
     signal bank_gen        : std_logic := '0';
@@ -197,7 +198,6 @@ begin
     -- The active coefficients live in the S1 multiplier input registers (see
     -- arith); this process keeps only the shadow bank and the active bank's
     -- identity flag, tag and generation.
-    shadow_all_id <= '1' when shadow_word_id = (shadow_word_id'range => '1') else '0';
 
     banks : process(clock, reset)
         variable n : natural;
@@ -205,19 +205,30 @@ begin
         if reset = '1' then
             shadow         <= identity_bank;
             shadow_word_id <= (others => '1');
+            shadow_all_id  <= '1';
             act_identity   <= '1';
             act_tag        <= (others => '0');
             bank_gen       <= '0';
             wr_en_d        <= '0';
+            wr_en_d2       <= '0';
         elsif rising_edge(clock) then
             -- The shadow -> S1 hold waiver (bladerf.sdc) needs a commit
             -- never on a write edge; the identity flags need it two edges
             -- after one.
             assert not (coef_commit = '1' and
-                        (coef_wr_en = '1' or wr_en_d = '1'))
-                report "rx_spatial_fir: commit within one cycle of a shadow write"
+                        (coef_wr_en = '1' or wr_en_d = '1' or wr_en_d2 = '1'))
+                report "rx_spatial_fir: commit within two cycles of a shadow write"
                 severity failure;
             wr_en_d <= coef_wr_en;
+            wr_en_d2 <= wr_en_d;
+            -- Registered: the NCOEF-wide AND fed act_identity through three
+            -- LUT levels spread across the die (setup -0.679 ns on
+            -- pll_sclk, hosted A4 seed 5, 2026-12-18).
+            if shadow_word_id = (shadow_word_id'range => '1') then
+                shadow_all_id <= '1';
+            else
+                shadow_all_id <= '0';
+            end if;
             if coef_commit = '1' then
                 act_identity <= shadow_all_id;
                 act_tag      <= coef_commit_tag;
