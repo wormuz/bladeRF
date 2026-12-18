@@ -20,6 +20,7 @@
  * THE SOFTWARE.
  */
 #include <cyu3error.h>
+#include <cyu3gpif.h>
 #include <cyu3gpio.h>
 #include <cyu3usb.h>
 #include <cyu3uart.h>
@@ -479,6 +480,15 @@ static void NuandRFLinkStop (void)
      * top of them - the "buffer committed, consumer not draining" wedge.
      * NuandFpgaConfigStop has always reset before destroying (fpga.c); the
      * sample path was the asymmetric one. */
+
+    /* SDK reference order for a GPIF-fed channel (basic_examples
+     * cyfxgpiftousb CyFxApplnStop, cx3 uvc CyCx3AppStop): stop the GPIF state
+     * machine first, then reset and destroy the channels. A running state
+     * machine can keep PIB socket 0 in a transfer while CyU3PDmaChannelReset
+     * waits, without a timeout, for the socket to report disabled.
+     * NuandConfigureGpif(GPIF_CONFIG_DISABLED) below still releases the PIB
+     * block after the channels are gone. */
+    CyU3PGpifDisable(CyTrue);
     NuandRFCheckStatus(CyU3PDmaChannelReset(&glChHandleUtoP));
     if (!loopback_when_created) {
         NuandRFCheckStatus(CyU3PDmaChannelReset(&glChHandlePtoU));
