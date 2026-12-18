@@ -270,11 +270,100 @@ CyBool_t GetStatus(uint16_t endpoint) {
     return isHandled;
 }
 
+#ifdef BLADE_CLEAR_STALL_PROBE
+/* Diagnostic build only. CyU3PDmaChannelReset spins in the USB thread until
+ * both sockets report disabled. A timer (it preempts that thread) samples the
+ * socket status and the GPIF state after 100 ms of spinning, then tries one
+ * release per period: flush the endpoint, then stop the GPIF machine. The
+ * stage that lets the reset return names the socket that was held. */
+#include "cyu3socket.h"
+#include "cyu3gpif.h"
+static CyU3PTimer glStallTimer;
+static CyBool_t glStallTimerMade = CyFalse;
+static CyU3PDmaChannel *volatile glStallCh;
+static volatile uint8_t glStallEp;
+static volatile uint8_t glStallStage;
+static volatile uint32_t glStallRec[7];
+
+static void ClearStallCb(uint32_t arg)
+{
+    CyU3PDmaSocketConfig_t sc;
+    uint8_t sm = 0xff;
+    CyU3PDmaChannel *ch = glStallCh;
+
+    (void)arg;
+    if (ch == NULL) {
+        return;
+    }
+    switch (glStallStage++) {
+        case 0:
+            CyU3PDmaSocketGetConfig(ch->prodSckId, &sc);
+            glStallRec[0] = sc.status;
+            glStallRec[1] = sc.xferCount;
+            CyU3PDmaSocketGetConfig(ch->consSckId, &sc);
+            glStallRec[2] = sc.status;
+            glStallRec[3] = sc.xferCount;
+            CyU3PGpifGetSMState(&sm);
+            glStallRec[4] = sm;
+            break;
+        case 1:
+            glStallRec[5] = 0x100 | CyU3PUsbFlushEp(glStallEp);
+            break;
+        case 2:
+            CyU3PGpifDisable(CyFalse);
+            glStallRec[6] = 0x100;
+            break;
+        default:
+            break;
+    }
+}
+#endif
+
 CyU3PReturnStatus_t ClearDMAChannel(uint8_t ep,
                                     CyU3PDmaChannel * handle,
                                     uint32_t count)
 {
     CyU3PReturnStatus_t status;
+
+#ifdef BLADE_CLEAR_STALL_PROBE
+    uint8_t i;
+
+    if (!glStallTimerMade) {
+        CyU3PTimerCreate(&glStallTimer, ClearStallCb, 0, 100, 100,
+                         CYU3P_NO_ACTIVATE);
+        glStallTimerMade = CyTrue;
+    }
+    glStallStage = 0;
+    glStallEp = ep;
+    glStallCh = handle;
+    CyU3PTimerModify(&glStallTimer, 100, 100);
+    CyU3PTimerStart(&glStallTimer);
+    status = CyU3PDmaChannelReset(handle);
+    CyU3PTimerStop(&glStallTimer);
+    glStallCh = NULL;
+    if (glStallStage != 0) {
+        LOG_ERROR(0xD000 | glStallStage);
+        for (i = 0; i < 7; i++) {
+            LOG_ERROR(glStallRec[i] >> 16);
+            LOG_ERROR(glStallRec[i] & 0xffff);
+        }
+    }
+    if (status != CY_U3P_SUCCESS) {
+        LOG_ERROR(status);
+        return status;
+    }
+    status = CyU3PUsbFlushEp(ep);
+    if (status == CY_U3P_SUCCESS) {
+        status = CyU3PUsbResetEp(ep);
+    }
+    if (status == CY_U3P_SUCCESS) {
+        status = CyU3PDmaChannelSetXfer(handle, count);
+    }
+    if (status != CY_U3P_SUCCESS) {
+        LOG_ERROR(status);
+    }
+    return status;
+#endif
 
     /* Cypress reference order (SDK slavefifo_examples, CLEAR_FEATURE): NAK
      * the endpoint and wait one microframe before resetting the channel, so
@@ -411,6 +500,14 @@ CyBool_t NuandHandleVendorRequest(
     case BLADE_USB_CMD_RF_RX:
         apiRetStatus = CY_U3P_SUCCESS;
         use_feature = wValue;
+#ifdef BLADE_CLEAR_STALL_PROBE
+        /* Diagnostic build only: reproduce the unbounded SDK wait (a busy
+         * loop in this USB thread that never answers EP0) on demand. */
+        if (wValue == 0xDEAD) {
+            for (;;) {
+            }
+        }
+#endif
 
         apiRetStatus = CyU3PGpioGetValue(GPIO_TX_EN, &txen);
         if (apiRetStatus == CY_U3P_SUCCESS) {
