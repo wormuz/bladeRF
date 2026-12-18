@@ -39,6 +39,16 @@
 #define BLADE_THREAD_STACK       (0x0400)
 #define BLADE_THREAD_PRIORITY    (8)
 
+/* Hardware watchdog. The SDK waits for a DMA socket to report "disabled" in an
+ * unbounded busy loop (CyU3PDmaSocketDisable, reached from CyU3PDmaChannelReset
+ * and CyU3PDmaChannelDestroy), and those run in the USB driver thread
+ * (priority 4). A socket that never disables used to wedge EP0 until a power
+ * cycle. The application thread (priority 8) is starved by such a loop, so it
+ * owns the kick: no kick for one host control timeout resets the FX3 and the
+ * board re-enumerates. Bounded busy waits (flash status, nSTATUS) kick too. */
+#define BLADE_WDT_PERIOD_MS      (BLADE_USB_TIMEOUT_MS)
+#define BLADE_WDT_KICK_MS        (BLADE_WDT_PERIOD_MS / 10)
+
 // interface #3
 #define BLADE_FPGA_EP_PRODUCER          0x02
 #define BLADE_FPGA_CONFIG_SOCKET        CY_U3P_UIB_SOCKET_PROD_2

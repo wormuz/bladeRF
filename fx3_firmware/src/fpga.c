@@ -75,6 +75,7 @@ int FpgaBeginProgram(void)
 
     tStart = CyU3PGetTime();
     do {
+        CyU3PSysWatchDogClear();    /* bounded by the 1 s check below */
         apiRetStatus = CyU3PGpioGetValue(GPIO_nSTATUS, &value);
         if (apiRetStatus != CY_U3P_SUCCESS) {
             return apiRetStatus;

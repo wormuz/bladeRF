@@ -86,12 +86,14 @@ void populateVersionString() {
 /* Application Error Handler */
 void CyFxAppErrorHandler(CyU3PReturnStatus_t apiRetStatus)
 {
-    /* firmware failed with the error code apiRetStatus */
-
-    /* Loop Indefinitely */
+    /* Callers run in the USB driver thread: parking it here left the link up
+     * with a dead EP0 until a power cycle. The failed call is already in the
+     * log (LOG_ERROR at the call site); restart the device so the host sees a
+     * disconnect and can reopen it. */
+    (void)apiRetStatus;
+    CyU3PDeviceReset(CyFalse);
     for (;;)
-        /* Thread sleep : 100 ms */
-        CyU3PThreadSleep(100);
+        ;   /* not reached; a spin here is caught by the watchdog */
 }
 
 void NuandGPIOReconfigure(CyBool_t fullGpif, CyBool_t warm)
@@ -1144,9 +1146,13 @@ void bladeRFAppThread_Entry( uint32_t input)
 
     glDeviceReady = CyTrue;
 
+    /* Armed only after the flash autoload: that runs in this thread and is
+     * bounded by its own checks. */
+    CyU3PSysWatchDogConfigure(CyTrue, BLADE_WDT_PERIOD_MS);
+
     while ( 1 ) {
-        /* Additional application-specific code can go here */
-        CyU3PThreadSleep(1000);
+        CyU3PSysWatchDogClear();
+        CyU3PThreadSleep(BLADE_WDT_KICK_MS);
     }
 }
 

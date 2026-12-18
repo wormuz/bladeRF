@@ -86,6 +86,7 @@ CyU3PReturnStatus_t CyFxSpiWaitForStatus(void)
 
     /* Wait for status response from SPI flash device. */
     do {
+        CyU3PSysWatchDogClear();    /* bounded by the 30 s check below */
         buf[0] = 0x06;  /* Write enable command. */
 
         status = CyU3PSpiSetSsnLine(CyFalse);
@@ -278,6 +279,7 @@ CyU3PReturnStatus_t CyFxSpiEraseSector(CyBool_t isErase, uint8_t sector)
     location[0] = 0x05; /* RDSTATUS */
     start = CyU3PGetTime();
     do {
+        CyU3PSysWatchDogClear();    /* bounded by the 30 s check below */
         status = CyU3PSpiSetSsnLine (CyFalse);
         if (status != CY_U3P_SUCCESS)
             return status;

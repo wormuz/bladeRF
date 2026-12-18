@@ -72,6 +72,7 @@ static CyU3PReturnStatus_t FlashWaitUntilReady(void)
     uint32_t start = CyU3PGetTime();
 
     do {
+        CyU3PSysWatchDogClear();    /* bounded by the 30 s check below */
         status = FlashReadStatus(&read_status);
         if (status != CY_U3P_SUCCESS) {
             return status;
