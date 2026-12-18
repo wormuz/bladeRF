@@ -285,7 +285,7 @@ CyU3PReturnStatus_t ClearDMAChannel(uint8_t ep,
         LOG_ERROR(status);
         return status;
     }
-    CyU3PBusyWait(125);
+    CyFx3BusyWait(125);
 
     status = CyU3PDmaChannelReset(handle);
     if (status != CY_U3P_SUCCESS) {
