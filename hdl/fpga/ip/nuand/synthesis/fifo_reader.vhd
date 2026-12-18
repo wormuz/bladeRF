@@ -773,15 +773,26 @@ begin
 
     ts_lead_regs : process( clock )
         variable step  : std_logic;
-        variable ticks : unsigned(1 downto 0);
+        variable prev  : unsigned(2 downto 0);
+        variable ts_lo : unsigned(32 downto 0);
         variable lead  : unsigned(32 downto 0);
         variable lead2 : unsigned(32 downto 0);
     begin
         if( rising_edge(clock) ) then
             step := timestamp(0) xor ts_lsb_r;
-            ticks := ('0' & step) + ('0' & ts_step_r(0)) + ('0' & ts_step_r(1));
-            lead  := ('0' & timestamp(31 downto 0)) + ticks;
-            lead2 := ('0' & timestamp(31 downto 0)) + ticks + 2;
+            -- The ticks of the two earlier clocks are registered, so all four
+            -- sums start at registers. This clock's step only selects between
+            -- them: it used to sit in front of the 32-bit carry chain, which
+            -- left the path timestamp[0] -> ts_lead2_low_r[31] at -0.081 ns.
+            prev  := ("00" & ts_step_r(0)) + ("00" & ts_step_r(1));
+            ts_lo := '0' & timestamp(31 downto 0);
+            if( step = '1' ) then
+                lead  := ts_lo + (prev + 1);
+                lead2 := ts_lo + (prev + 3);
+            else
+                lead  := ts_lo + prev;
+                lead2 := ts_lo + (prev + 2);
+            end if;
             ts_lead_low_r   <= lead(31 downto 0);
             ts_lead2_low_r  <= lead2(31 downto 0);
             ts_lead_high_r  <= timestamp(63 downto 32) + lead(32 downto 32);
