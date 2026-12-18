@@ -3121,6 +3121,7 @@ static void *rx_fault_monitor_task(void *arg)
             bool report_loss = false;
             bool counter_reset = false;
             bool loss_observation_current = false;
+            uint64_t rx_loss_prev = 0;
             WITH_MUTEX(&dev->lock, {
                 MUTEX_LOCK(&board_data->rx_async_epoch_lock);
                 loss_observation_current =
@@ -3136,6 +3137,7 @@ static void *rx_fault_monitor_task(void *arg)
                         board_data->rf_transition_certified_epoch_id);
                 MUTEX_UNLOCK(&board_data->rx_async_epoch_lock);
                 if (loss_observation_current) {
+                    rx_loss_prev = board_data->rx_fpga_loss_count_last;
                     enum bladerf2_rx_loss_observation const obs =
                         bladerf2_rx_loss_observe(
                             &board_data->rx_fpga_loss_count_last,
@@ -3146,6 +3148,15 @@ static void *rx_fault_monitor_task(void *arg)
                 }
             });
             if (report_loss) {
+                /* The counter is cumulative across sessions; log the value it
+                 * grew from and the delta (discontinuous overflow conditions);
+                 * without it a report could not be told from a stale count
+                 * (sdr-scanner live417: 96804 with no baseline in the log). */
+                log_warning("%s: FPGA RX loss counter %" PRIu64 " -> %" PRIu64
+                            " (+%" PRIu64 ") transaction=%u epoch=%u\n",
+                            __FUNCTION__, rx_loss_prev, rx_loss_count,
+                            rx_loss_count - rx_loss_prev, transaction_id,
+                            (unsigned)epoch_id);
                 bladerf2_rx_fpga_loss(
                     dev, transaction_id, epoch_id, rx_loss_count,
                     observed_requested_rx_lo_hz,
