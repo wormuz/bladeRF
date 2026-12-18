@@ -276,29 +276,36 @@ CyU3PReturnStatus_t ClearDMAChannel(uint8_t ep,
 {
     CyU3PReturnStatus_t status;
 
+    /* Cypress reference order (SDK slavefifo_examples, CLEAR_FEATURE): NAK
+     * the endpoint and wait one microframe before resetting the channel, so
+     * the USB socket has no packet in flight when it is disabled.
+     * CyU3PDmaChannelReset waits for the socket without a timeout. */
+    status = CyU3PUsbSetEpNak(ep, CyTrue);
+    if (status != CY_U3P_SUCCESS) {
+        LOG_ERROR(status);
+        return status;
+    }
+    CyU3PBusyWait(125);
+
     status = CyU3PDmaChannelReset(handle);
     if (status != CY_U3P_SUCCESS) {
         LOG_ERROR(status);
+        CyU3PUsbSetEpNak(ep, CyFalse);
         return status;
     }
 
     status = CyU3PUsbFlushEp(ep);
-    if (status != CY_U3P_SUCCESS) {
-        LOG_ERROR(status);
-        return status;
+    if (status == CY_U3P_SUCCESS) {
+        status = CyU3PUsbResetEp(ep);
     }
-
-    status = CyU3PUsbResetEp(ep);
-    if (status != CY_U3P_SUCCESS) {
-        LOG_ERROR(status);
-        return status;
+    if (status == CY_U3P_SUCCESS) {
+        status = CyU3PDmaChannelSetXfer (handle, count);
     }
-
-    status = CyU3PDmaChannelSetXfer (handle, count);
     if (status != CY_U3P_SUCCESS) {
         LOG_ERROR(status);
     }
 
+    CyU3PUsbSetEpNak(ep, CyFalse);
     return status;
 }
 
