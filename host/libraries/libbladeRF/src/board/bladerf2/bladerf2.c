@@ -7702,6 +7702,7 @@ struct board_fns const bladerf2_board_fns = {
                bladerf2_tx_frequency_reconfigure_begin),
     FIELD_INIT(.tx_frequency_reconfigure_complete,
                bladerf2_tx_frequency_reconfigure_complete),
+    FIELD_INIT(.tx_wait_for_validity, bladerf2_tx_wait_for_validity),
     FIELD_INIT(.rx_stream_overrun, bladerf2_rx_stream_overrun_cb),
     FIELD_INIT(.rx_sync_data_valid, bladerf2_rx_sync_data_valid_cb),
     FIELD_INIT(.rx_sync_data_admission_reason,

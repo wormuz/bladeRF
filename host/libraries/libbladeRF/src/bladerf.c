@@ -652,6 +652,13 @@ static void tx_revalidate_frequency_after_enable(struct bladerf *dev,
     status = bladerf_set_frequency_locked(dev, ch, frequency);
     MUTEX_UNLOCK(&dev->lock);
     dev->board->tx_frequency_reconfigure_complete(dev, ch, frequency, status);
+    /* The gate release takes up to two monitor polls. Return with TX ready,
+     * so a caller that schedules a timestamped burst right after the enable
+     * does not spend its lead time inside the first bladerf_sync_tx(). A lost
+     * or late certificate is reported by that call, as before. */
+    if (status == 0 && dev->board->tx_wait_for_validity != NULL) {
+        (void)dev->board->tx_wait_for_validity(dev);
+    }
 }
 
 int bladerf_enable_module(struct bladerf *dev, bladerf_channel ch, bool enable)

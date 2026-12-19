@@ -484,24 +484,6 @@ int main(int argc, char *argv[])
         goto out_disable_rx;
     }
 
-    /* TX configuration and module-enable operations revoke the RFIC/frequency
-     * certificate. Establish a final confirmed tune after all of them, before
-     * submitting the first TX sample. */
-    if (mimo) {
-        status = bladerf_set_frequency(dev, BLADERF_CHANNEL_TX(0), FREQ_HZ);
-        if (status != 0) {
-            fprintf(stderr, "final set_frequency tx0: %s\n",
-                    bladerf_strerror(status));
-            goto out_disable_tx;
-        }
-    }
-    status = bladerf_set_frequency(dev, BLADERF_CHANNEL_TX(ch), FREQ_HZ);
-    if (status != 0) {
-        fprintf(stderr, "final set_frequency tx: %s\n",
-                bladerf_strerror(status));
-        goto out_disable_tx;
-    }
-
     /* The RX stream uses epoch META, so legacy configuration setters leave
      * its IQ fenced. Certify RX after all shared RF setup before using it as
      * the TX loopback observer. */

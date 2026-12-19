@@ -387,6 +387,10 @@ struct board_fns {
                                              bladerf_channel ch,
                                              bladerf_frequency target_hz,
                                              int tune_status);
+    /* Block until the monitor has certified the TX stream for the current
+     * link epoch, the certificate is known lost, or the wait times out. Must
+     * be called without dev->lock: the monitor takes it to certify. */
+    int (*tx_wait_for_validity)(struct bladerf *dev);
     /* Report an RX discontinuity surfaced by sync metadata or an async USB
      * transfer (short transfer / overflow). */
     void (*rx_stream_overrun)(struct bladerf *dev, uint32_t source_flags,
