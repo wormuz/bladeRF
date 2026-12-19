@@ -461,6 +461,14 @@ int sync_init(struct bladerf_sync *sync,
             sync->meta.msg_timestamp = 0;
             sync->meta.in_burst = false;
             sync->meta.now = false;
+            /* The sync handle is reused across bladerf_sync_config() calls and
+             * the device timestamp counter restarts with the stream. A burst
+             * position left over from the previous session made every later
+             * BURST_START below it fail with BLADERF_ERR_TIME_PAST (measured
+             * 2026-12-19: counter 1052973 after reconfiguration, previous
+             * burst at 10210547). */
+            sync->meta.curr_timestamp = 0;
+            sync->meta.burst_start = 0;
             break;
     }
 
