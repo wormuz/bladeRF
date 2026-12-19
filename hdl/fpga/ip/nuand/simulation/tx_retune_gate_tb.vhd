@@ -67,6 +67,17 @@ begin
             wait for 100 ps;
             timestamp <= value;
         end procedure;
+        -- The controller registers the target, then raises ARM two clocks
+        -- later (arm_pending, arm_compare_lead, arm): the gate sees ARM on
+        -- the third edge after the target. The gate's target compare relies
+        -- on that lead.
+        procedure target_lead is
+        begin
+            wait until rising_edge(clock);
+            wait until falling_edge(clock);
+            wait until rising_edge(clock);
+            wait until falling_edge(clock);
+        end procedure;
         procedure queue_arm_at(value : unsigned(63 downto 0)) is
         begin
             -- Model the controller's two-cycle target lead for the
@@ -92,6 +103,7 @@ begin
             report "active TX gate changed IQ" severity failure;
 
         target_timestamp <= to_unsigned(10, 64);
+        target_lead;
         arm <= '1';
         wait until rising_edge(clock);
         wait until falling_edge(clock);
@@ -137,6 +149,7 @@ begin
         -- timestamp is retained when ARM arrives in STATE_ARMED.
         ts_at(to_unsigned(20, 64));
         target_timestamp <= to_unsigned(40, 64);
+        target_lead;
         arm <= '1';
         wait until rising_edge(clock);
         wait until falling_edge(clock);
@@ -169,6 +182,7 @@ begin
         -- boundary and mute at the replacement timestamp.
         ts_at(to_unsigned(50, 64));
         target_timestamp <= to_unsigned(80, 64);
+        target_lead;
         arm <= '1';
         wait until rising_edge(clock);
         wait until falling_edge(clock);
@@ -204,6 +218,7 @@ begin
         -- order compares high and low words separately.
         ts_at(to_unsigned(5, 64));
         target_timestamp <= x"000000010000000A";
+        target_lead;
         arm <= '1';
         wait until rising_edge(clock);
         wait until falling_edge(clock);
@@ -226,6 +241,7 @@ begin
 
         ts_at(to_unsigned(5, 64));
         target_timestamp <= to_unsigned(20, 64);
+        target_lead;
         arm <= '1';
         wait until rising_edge(clock);
         wait until falling_edge(clock);
@@ -253,6 +269,7 @@ begin
         -- the now-inactive bank must become active and retain its boundary.
         ts_at(to_unsigned(50, 64));
         target_timestamp <= to_unsigned(80, 64);
+        target_lead;
         arm <= '1';
         wait until rising_edge(clock);
         wait until falling_edge(clock);
@@ -286,6 +303,7 @@ begin
         -- 64-bit wrap: FFFF...FFF0 precedes 0000...0010.
         ts_at(unsigned'(x"ffffffffffffff00"));
         target_timestamp <= to_unsigned(16, 64);
+        target_lead;
         arm <= '1';
         wait until rising_edge(clock);
         wait until falling_edge(clock);
@@ -320,6 +338,7 @@ begin
         -- not replace the first target merely because its sign bit differs.
         ts_at(unsigned'(x"7fffffffffffff00"));
         target_timestamp <= unsigned'(x"7ffffffffffffff8");
+        target_lead;
         arm <= '1';
         wait until rising_edge(clock);
         wait until falling_edge(clock);
@@ -374,6 +393,7 @@ begin
         ts_at(unsigned'(x"fffffffffffffffe"));
         target_timestamp <= to_unsigned(1, 64);
         immediate <= '0';
+        target_lead;
         arm <= '1';
         wait until rising_edge(clock);
         wait for 1 ns;
@@ -419,6 +439,7 @@ begin
         ts_at(unsigned'(x"00000000ffffffff"));
         target_timestamp <= unsigned'(x"0000000100000000");
         immediate <= '0';
+        target_lead;
         arm <= '1';
         wait until rising_edge(clock);
         wait until falling_edge(clock);
@@ -447,6 +468,7 @@ begin
             severity failure;
         ts_at(unsigned'(x"0000ffffffffffff"));
         target_timestamp <= unsigned'(x"0001000000000000");
+        target_lead;
         arm <= '1';
         wait until rising_edge(clock);
         wait until falling_edge(clock);
@@ -474,6 +496,7 @@ begin
             severity failure;
         ts_at(unsigned'(x"fffffffffffffffe"));
         target_timestamp <= to_unsigned(1, 64);
+        target_lead;
         arm <= '1';
         wait until rising_edge(clock);
         wait until falling_edge(clock);
@@ -500,6 +523,7 @@ begin
         complete <= '0';
         ts_at(to_unsigned(100, 64));
         target_timestamp <= to_unsigned(99, 64);
+        target_lead;
         arm <= '1';
         wait until rising_edge(clock);
         wait for 1 ns;
