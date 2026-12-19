@@ -100,6 +100,7 @@ architecture arch of rx_epoch_gate is
     constant STATE_ERROR      : unsigned(3 downto 0) := "0100";
 
     signal state            : unsigned(3 downto 0) := STATE_ACTIVE;
+    signal first_valid_ts_r : unsigned(63 downto 0) := (others => '0');
     -- Dedicated copy of state(2) for the RX FIFO write mask. state(2) also
     -- feeds the FSM decode (fanout 14); the fitted path state(2) -> fifo_write
     -- -> RAM write enable missed setup by 0.083 ns, 1.7 ns of it routing from
@@ -117,6 +118,11 @@ architecture arch of rx_epoch_gate is
     -- FPGA reset cannot reproduce a certified epoch tag after 8-bit wrap.
     signal active_epoch_id  : unsigned(7 downto 0)  := (others => '0');
 begin
+
+    -- ACTIVE_NEW lasts one clock, the one after the admitting edge:
+    -- out_timestamp is that edge's timestamp and is about to be latched.
+    first_valid_timestamp <= out_timestamp when state = STATE_ACTIVE_NEW
+                             else first_valid_ts_r;
 
     -- Capture the incoming tuple and its one-bit real-IQ decision in the
     -- same stage as the timestamp below. Applying the zero-IQ selection
@@ -158,7 +164,7 @@ begin
             out_epoch_id         <= (others => '0');
             out_state            <= STATE_ACTIVE;
             epoch_start_event    <= '0';
-            first_valid_timestamp <= (others => '0');
+            first_valid_ts_r     <= (others => '0');
         elsif( rising_edge(clock) ) then
             next_state_v := state;
             epoch_start_event <= '0'; -- single-cycle pulse by default
@@ -276,11 +282,20 @@ begin
                         out_sample_controls  <= in_sample_controls;
                         forward_samples := true;
                         epoch_start_event    <= '1';
-                        first_valid_timestamp <= rx_timestamp;
                         next_state_v := STATE_ACTIVE_NEW;
                     end if;
 
                 when STATE_ACTIVE_NEW =>
+                    -- The timestamp of the admitting edge is taken here,
+                    -- one clock later, from out_timestamp (registered on
+                    -- every clock, so it still holds it): the latch enable
+                    -- is then this state's decode alone. Gated by the
+                    -- ADC-valid decode in WAIT_FIRST_SAMPLE it failed Slow
+                    -- 85C setup by -0.017 ns (build 94e81acd,
+                    -- adc_enable_r -> first_valid_timestamp). The port shows
+                    -- out_timestamp during this one clock (see below), so
+                    -- the status snapshot of ACTIVE_NEW carries the value.
+                    first_valid_ts_r <= out_timestamp;
                     -- The first sample was admitted and timestamped in
                     -- STATE_WAIT_FIRST_SAMPLE on the preceding edge. Hold the new
                     -- epoch active and expose the completion marker.

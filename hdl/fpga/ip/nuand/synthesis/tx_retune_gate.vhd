@@ -74,6 +74,14 @@ architecture rtl of tx_retune_gate is
     signal target_reached_bank0_i : std_logic;
     signal target_reached_bank1_i : std_logic;
     signal target_reached_i : std_logic;
+    -- Lookahead form of "timestamp has reached the bank target" (see
+    -- reach_lookahead): the 64-bit subtract ends in these flops instead of
+    -- running on through the bank select into the state register.
+    signal reached_ge_bank0_r : std_logic := '0';
+    signal reached_ge_bank1_r : std_logic := '0';
+    signal reached_m1_bank0_r : std_logic := '0';
+    signal reached_m1_bank1_r : std_logic := '0';
+    signal timestamp_lsb_r    : std_logic := '0';
     signal target_after_bank0_i : std_logic;
     signal target_after_bank1_i : std_logic;
     signal target_after_stage0_bank0_i : timestamp_order_parts_t;
@@ -152,10 +160,78 @@ architecture rtl of tx_retune_gate is
 begin
     -- Compare each target bank in parallel and select the one-bit result.
     -- This keeps the bank selector out of the 64-bit timestamp comparator.
-    target_reached_bank0_i <= '1' when timestamp_reached(timestamp, target_bank0_i)
-                              else '0';
-    target_reached_bank1_i <= '1' when timestamp_reached(timestamp, target_bank1_i)
-                              else '0';
+    -- The TX timestamp counter (time_tamer) only holds or adds one per
+    -- clock, so "reached this clock" is known from the previous clock:
+    -- it had already reached the target, or it stood one tick short and
+    -- has ticked since (its LSB changed). The compare is taken against the
+    -- value each bank holds after this edge, so a target written on the ARM
+    -- edge is exact from the first ARMED clock. abort is left out of that
+    -- select: an aborting ARM goes to ERROR, where the result is not used,
+    -- and the next clock compares against the unchanged bank again.
+    -- A counter reset is the one step that is not hold-or-increment; the
+    -- result then lags by one clock (build 94e81acd: this compare into
+    -- state_i failed Slow 0C setup by -0.122 ns).
+    reach_lookahead : process(clock, reset)
+        variable next0, next1 : unsigned(63 downto 0);
+        variable d0, d1       : signed(63 downto 0);
+    begin
+        if reset = '1' then
+            reached_ge_bank0_r <= '0';
+            reached_ge_bank1_r <= '0';
+            reached_m1_bank0_r <= '0';
+            reached_m1_bank1_r <= '0';
+            timestamp_lsb_r    <= '0';
+        elsif rising_edge(clock) then
+            next0 := target_bank0_i;
+            next1 := target_bank1_i;
+            if arm = '1' and (state_accepts_first_i = '1' or
+                              (state_armed_i = '1' and
+                               target_bank_effective_select_i = '1')) then
+                next0 := target_timestamp;
+            end if;
+            if arm = '1' and state_armed_i = '1' and
+               target_bank_effective_select_i = '0' then
+                next1 := target_timestamp;
+            end if;
+            d0 := signed(timestamp) - signed(next0);
+            d1 := signed(timestamp) - signed(next1);
+            reached_ge_bank0_r <= not d0(63);
+            reached_ge_bank1_r <= not d1(63);
+            if d0 = to_signed(-1, 64) then
+                reached_m1_bank0_r <= '1';
+            else
+                reached_m1_bank0_r <= '0';
+            end if;
+            if d1 = to_signed(-1, 64) then
+                reached_m1_bank1_r <= '1';
+            else
+                reached_m1_bank1_r <= '0';
+            end if;
+            timestamp_lsb_r <= timestamp(0);
+        end if;
+    end process;
+
+    target_reached_bank0_i <= reached_ge_bank0_r or
+        (reached_m1_bank0_r and (timestamp(0) xor timestamp_lsb_r));
+    target_reached_bank1_i <= reached_ge_bank1_r or
+        (reached_m1_bank1_r and (timestamp(0) xor timestamp_lsb_r));
+
+    -- synthesis translate_off
+    lookahead_check : process(clock)
+        variable direct : boolean;
+    begin
+        if rising_edge(clock) and reset = '0' and state_i = STATE_ARMED then
+            if target_bank_select_i = '1' then
+                direct := timestamp_reached(timestamp, target_bank1_i);
+            else
+                direct := timestamp_reached(timestamp, target_bank0_i);
+            end if;
+            assert (target_reached_i = '1') = direct
+                report "tx_retune_gate: lookahead reach differs from the direct compare"
+                severity error;
+        end if;
+    end process;
+    -- synthesis translate_on
     target_reached_i <= target_reached_bank1_i when target_bank_select_i = '1'
                         else target_reached_bank0_i;
     target_after_stage0_bank0_i <= timestamp_order_parts(

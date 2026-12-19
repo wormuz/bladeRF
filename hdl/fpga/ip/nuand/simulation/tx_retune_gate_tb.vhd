@@ -57,6 +57,16 @@ begin
             muted_sample_count => muted_sample_count);
 
     stimulus : process
+        -- The DUT's timestamp is a counter (time_tamer): per clock it holds
+        -- or adds one. Arrive at a value the way the counter does: stand
+        -- one tick short for a clock edge, then tick.
+        procedure ts_at(value : unsigned(63 downto 0)) is
+        begin
+            timestamp <= value - 1;
+            wait until rising_edge(clock);
+            wait for 100 ps;
+            timestamp <= value;
+        end procedure;
         procedure queue_arm_at(value : unsigned(63 downto 0)) is
         begin
             -- Model the controller's two-cycle target lead for the
@@ -90,12 +100,12 @@ begin
             report "future TX retune did not arm without muting early"
             severity failure;
 
-        timestamp <= to_unsigned(9, 64);
+        ts_at(to_unsigned(9, 64));
         wait for 1 ns;
         assert muted = '0'
             report "TX gate muted before the scheduled boundary"
             severity failure;
-        timestamp <= to_unsigned(10, 64);
+        ts_at(to_unsigned(10, 64));
         wait for 1 ns;
         assert muted = '1' and samples_out(0).data_i = to_signed(0, 16) and
                samples_out(1).data_q = to_signed(0, 16) and
@@ -112,7 +122,7 @@ begin
             report "TX fence did not count consumed suppressed samples"
             severity failure;
 
-        timestamp <= to_unsigned(12, 64);
+        ts_at(to_unsigned(12, 64));
         complete <= '1';
         wait until rising_edge(clock);
         wait for 1 ns;
@@ -125,19 +135,19 @@ begin
         -- A queued replacement must never move an already armed mute
         -- boundary later. This exercises the compare that selects which
         -- timestamp is retained when ARM arrives in STATE_ARMED.
-        timestamp <= to_unsigned(20, 64);
+        ts_at(to_unsigned(20, 64));
         target_timestamp <= to_unsigned(40, 64);
         arm <= '1';
         wait until rising_edge(clock);
         wait until falling_edge(clock);
         arm <= '0';
         queue_arm_at(to_unsigned(50, 64));
-        timestamp <= to_unsigned(39, 64);
+        ts_at(to_unsigned(39, 64));
         wait for 1 ns;
         assert state = "01" and muted = '0'
             report "later replacement moved the queued boundary"
             severity failure;
-        timestamp <= to_unsigned(40, 64);
+        ts_at(to_unsigned(40, 64));
         wait for 1 ns;
         assert muted = '1'
             report "gate failed to retain the earlier queued boundary"
@@ -157,7 +167,7 @@ begin
 
         -- Conversely, an earlier replacement must supersede the queued
         -- boundary and mute at the replacement timestamp.
-        timestamp <= to_unsigned(50, 64);
+        ts_at(to_unsigned(50, 64));
         target_timestamp <= to_unsigned(80, 64);
         arm <= '1';
         wait until rising_edge(clock);
@@ -167,12 +177,12 @@ begin
         -- A later queued request must not replace the already selected 65
         -- tick boundary when it is written into the other target bank.
         queue_arm_at(to_unsigned(70, 64));
-        timestamp <= to_unsigned(64, 64);
+        ts_at(to_unsigned(64, 64));
         wait for 1 ns;
         assert state = "01" and muted = '0'
             report "earlier replacement muted before its boundary"
             severity failure;
-        timestamp <= to_unsigned(65, 64);
+        ts_at(to_unsigned(65, 64));
         wait for 1 ns;
         assert muted = '1'
             report "earlier replacement did not move the boundary earlier"
@@ -192,14 +202,14 @@ begin
 
         -- The same two orderings across the high timestamp word: the bank
         -- order compares high and low words separately.
-        timestamp <= to_unsigned(5, 64);
+        ts_at(to_unsigned(5, 64));
         target_timestamp <= x"000000010000000A";
         arm <= '1';
         wait until rising_edge(clock);
         wait until falling_edge(clock);
         arm <= '0';
         queue_arm_at(to_unsigned(20, 64));
-        timestamp <= to_unsigned(20, 64);
+        ts_at(to_unsigned(20, 64));
         wait for 1 ns;
         assert muted = '1'
             report "earlier replacement in a lower high word did not move the boundary"
@@ -214,14 +224,14 @@ begin
         wait for 1 ns;
         complete <= '0';
 
-        timestamp <= to_unsigned(5, 64);
+        ts_at(to_unsigned(5, 64));
         target_timestamp <= to_unsigned(20, 64);
         arm <= '1';
         wait until rising_edge(clock);
         wait until falling_edge(clock);
         arm <= '0';
         queue_arm_at(x"000000010000000A");
-        timestamp <= to_unsigned(20, 64);
+        ts_at(to_unsigned(20, 64));
         wait for 1 ns;
         assert muted = '1'
             report "later replacement in a higher high word moved the boundary"
@@ -241,7 +251,7 @@ begin
 
         -- After selecting one replacement bank, a still earlier request in
         -- the now-inactive bank must become active and retain its boundary.
-        timestamp <= to_unsigned(50, 64);
+        ts_at(to_unsigned(50, 64));
         target_timestamp <= to_unsigned(80, 64);
         arm <= '1';
         wait until rising_edge(clock);
@@ -249,12 +259,12 @@ begin
         arm <= '0';
         queue_arm_at(to_unsigned(65, 64));
         queue_arm_at(to_unsigned(60, 64));
-        timestamp <= to_unsigned(59, 64);
+        ts_at(to_unsigned(59, 64));
         wait for 1 ns;
         assert state = "01" and muted = '0'
             report "second earlier replacement muted before its boundary"
             severity failure;
-        timestamp <= to_unsigned(60, 64);
+        ts_at(to_unsigned(60, 64));
         wait for 1 ns;
         assert muted = '1'
             report "second earlier replacement did not select its target bank"
@@ -274,19 +284,19 @@ begin
 
         -- Modulo ordering must also choose the earlier boundary across the
         -- 64-bit wrap: FFFF...FFF0 precedes 0000...0010.
-        timestamp <= unsigned'(x"ffffffffffffff00");
+        ts_at(unsigned'(x"ffffffffffffff00"));
         target_timestamp <= to_unsigned(16, 64);
         arm <= '1';
         wait until rising_edge(clock);
         wait until falling_edge(clock);
         arm <= '0';
         queue_arm_at(unsigned'(x"fffffffffffffff0"));
-        timestamp <= unsigned'(x"ffffffffffffffef");
+        ts_at(unsigned'(x"ffffffffffffffef"));
         wait for 1 ns;
         assert state = "01" and muted = '0'
             report "wraparound replacement muted before the earlier target"
             severity failure;
-        timestamp <= unsigned'(x"fffffffffffffff0");
+        ts_at(unsigned'(x"fffffffffffffff0"));
         wait for 1 ns;
         assert muted = '1'
             report "wraparound replacement failed to select earlier target"
@@ -308,19 +318,19 @@ begin
         -- Ordering must remain correct when two close timestamps straddle
         -- the signed 64-bit boundary. The second target is later and must
         -- not replace the first target merely because its sign bit differs.
-        timestamp <= unsigned'(x"7fffffffffffff00");
+        ts_at(unsigned'(x"7fffffffffffff00"));
         target_timestamp <= unsigned'(x"7ffffffffffffff8");
         arm <= '1';
         wait until rising_edge(clock);
         wait until falling_edge(clock);
         arm <= '0';
         queue_arm_at(unsigned'(x"8000000000000008"));
-        timestamp <= unsigned'(x"7ffffffffffffff7");
+        ts_at(unsigned'(x"7ffffffffffffff7"));
         wait for 1 ns;
         assert state = "01" and muted = '0'
             report "signed-boundary replacement muted before earlier target"
             severity failure;
-        timestamp <= unsigned'(x"7ffffffffffffff8");
+        ts_at(unsigned'(x"7ffffffffffffff8"));
         wait for 1 ns;
         assert muted = '1'
             report "signed-boundary ordering selected the later target"
@@ -361,7 +371,7 @@ begin
                samples_out(0).data_i = to_signed(0, 16)
             report "TX abort did not fail closed" severity failure;
 
-        timestamp <= unsigned'(x"fffffffffffffffe");
+        ts_at(unsigned'(x"fffffffffffffffe"));
         target_timestamp <= to_unsigned(1, 64);
         immediate <= '0';
         arm <= '1';
@@ -389,11 +399,11 @@ begin
         assert state = "10" and muted = '1'
             report "late underflow pulse aborted an already-muted TX gate"
             severity failure;
-        timestamp <= unsigned'(x"ffffffffffffffff");
+        ts_at(unsigned'(x"ffffffffffffffff"));
         wait for 1 ns;
         assert muted = '1' report "TX gate unmuted during recovery"
             severity failure;
-        timestamp <= to_unsigned(1, 64);
+        ts_at(to_unsigned(1, 64));
         wait for 1 ns;
         complete <= '1';
         wait until rising_edge(clock);
@@ -406,7 +416,7 @@ begin
 
         -- The split comparator must preserve the exact modulo boundary
         -- across a low-half carry, without muting one tick early.
-        timestamp <= unsigned'(x"00000000ffffffff");
+        ts_at(unsigned'(x"00000000ffffffff"));
         target_timestamp <= unsigned'(x"0000000100000000");
         immediate <= '0';
         arm <= '1';
@@ -416,7 +426,7 @@ begin
         assert state = "01" and muted = '0'
             report "split comparator released one tick before low-half carry"
             severity failure;
-        timestamp <= unsigned'(x"0000000100000000");
+        ts_at(unsigned'(x"0000000100000000"));
         wait for 1 ns;
         assert muted = '1'
             report "split comparator missed exact low-half carry boundary"
@@ -435,7 +445,7 @@ begin
         assert state = "00" and muted = '0'
             report "TX gate failed to re-arm after carry-boundary test"
             severity failure;
-        timestamp <= unsigned'(x"0000ffffffffffff");
+        ts_at(unsigned'(x"0000ffffffffffff"));
         target_timestamp <= unsigned'(x"0001000000000000");
         arm <= '1';
         wait until rising_edge(clock);
@@ -444,7 +454,7 @@ begin
         assert state = "01" and muted = '0'
             report "split comparator muted early across 48-bit carry"
             severity failure;
-        timestamp <= unsigned'(x"0001000000000000");
+        ts_at(unsigned'(x"0001000000000000"));
         wait for 1 ns;
         assert muted = '1'
             report "split comparator missed 48-bit carry boundary"
@@ -462,7 +472,7 @@ begin
         assert state = "00" and muted = '0'
             report "TX gate failed to re-arm after 48-bit carry test"
             severity failure;
-        timestamp <= unsigned'(x"fffffffffffffffe");
+        ts_at(unsigned'(x"fffffffffffffffe"));
         target_timestamp <= to_unsigned(1, 64);
         arm <= '1';
         wait until rising_edge(clock);
@@ -471,7 +481,7 @@ begin
         assert state = "01" and muted = '0'
             report "split comparator muted early across 64-bit wrap"
             severity failure;
-        timestamp <= to_unsigned(1, 64);
+        ts_at(to_unsigned(1, 64));
         wait for 1 ns;
         assert muted = '1'
             report "split comparator missed target across 64-bit wrap"
@@ -488,7 +498,7 @@ begin
         wait until rising_edge(clock);
         wait for 1 ns;
         complete <= '0';
-        timestamp <= to_unsigned(100, 64);
+        ts_at(to_unsigned(100, 64));
         target_timestamp <= to_unsigned(99, 64);
         arm <= '1';
         wait until rising_edge(clock);
