@@ -56,6 +56,8 @@ architecture rtl of tx_retune_gate is
     constant STATE_ERROR  : unsigned(1 downto 0) := "11";
 
     signal state_i : unsigned(1 downto 0) := STATE_ACTIVE;
+    signal state_accepts_first_i : std_logic := '1';
+    signal state_armed_i : std_logic := '0';
     signal target_bank0_i : unsigned(63 downto 0) := (others => '0');
     signal target_bank1_i : unsigned(63 downto 0) := (others => '0');
     signal target_bank_select_i : std_logic := '0';
@@ -207,7 +209,7 @@ begin
     target_bank_effective_select_i <=
         (target_bank_select_i and not target_after_bank1_i) or
         (not target_bank_select_i and target_after_bank0_i)
-        when state_i = STATE_ARMED and replacement_compare_pending_i = '1'
+        when state_armed_i = '1' and replacement_compare_pending_i = '1'
         else target_bank_select_i;
 
     -- FIFO underflow is a local data-plane fault. Mute in this gate rather
@@ -218,9 +220,9 @@ begin
     -- selector-Q into the 64-bit bank D mux; with this structure it drives
     -- only the local bank-enable gates.
     target_bank_active_write_i <= '1' when abort_i = '0' and arm = '1' and
-        (state_i = STATE_ACTIVE or state_i = STATE_ERROR) else '0';
+        state_accepts_first_i = '1' else '0';
     target_bank_armed_write_i <= '1' when abort_i = '0' and arm = '1' and
-        state_i = STATE_ARMED else '0';
+        state_armed_i = '1' else '0';
     target_bank0_write_en_i <= target_bank_active_write_i or
         (target_bank_armed_write_i and target_bank_effective_select_i);
     target_bank1_write_en_i <= target_bank_armed_write_i and
@@ -299,9 +301,12 @@ begin
     state_machine : process(clock, reset)
         variable due_now : boolean;
         variable next_bank_select : std_logic;
+        variable next_state_v : unsigned(1 downto 0);
     begin
         if reset = '1' then
             state_i <= STATE_ACTIVE;
+            state_accepts_first_i <= '1';
+            state_armed_i <= '0';
             target_bank_select_i <= '0';
             replacement_compare_pending_i <= '0';
             immediate_i <= '0';
@@ -309,6 +314,7 @@ begin
             mute_start_event <= '0';
             resume_event <= '0';
         elsif rising_edge(clock) then
+            next_state_v := state_i;
             mute_start_event <= '0';
             resume_event <= '0';
             due_now := target_reached_i = '1';
@@ -322,7 +328,7 @@ begin
             end if;
 
             if abort_i = '1' then
-                state_i <= STATE_ERROR;
+                next_state_v := STATE_ERROR;
                 replacement_compare_pending_i <= '0';
                 if state_i /= STATE_MUTED and state_i /= STATE_ERROR then
                     mute_start_timestamp_i <= timestamp;
@@ -335,11 +341,11 @@ begin
                     immediate_i <= arm_immediate;
                     if arm_immediate = '1' or
                        timestamp_reached(timestamp, target_timestamp) then
-                        state_i <= STATE_MUTED;
+                        next_state_v := STATE_MUTED;
                         mute_start_timestamp_i <= timestamp;
                         mute_start_event <= '1';
                     else
-                        state_i <= STATE_ARMED;
+                        next_state_v := STATE_ARMED;
                     end if;
                 elsif state_i = STATE_ERROR then
                     -- Recovery after an abort remains muted immediately.
@@ -350,12 +356,12 @@ begin
                     target_bank_select_i <= '0';
                     replacement_compare_pending_i <= '0';
                     immediate_i <= arm_immediate;
-                    state_i <= STATE_MUTED;
+                    next_state_v := STATE_MUTED;
                 elsif state_i = STATE_ARMED then
                     -- A simultaneous new ARM is captured into the bank that
                     -- remains inactive after the pending comparison resolves.
                     if arm_immediate = '1' or due_now then
-                        state_i <= STATE_MUTED;
+                        next_state_v := STATE_MUTED;
                         replacement_compare_pending_i <= '0';
                         mute_start_timestamp_i <= timestamp;
                         mute_start_event <= '1';
@@ -368,14 +374,32 @@ begin
             elsif state_i = STATE_ARMED then
                 replacement_compare_pending_i <= '0';
                 if immediate_i = '1' or due_now then
-                    state_i <= STATE_MUTED;
+                    next_state_v := STATE_MUTED;
                     mute_start_timestamp_i <= timestamp;
                     mute_start_event <= '1';
                 end if;
             elsif state_i = STATE_MUTED and complete = '1' then
-                state_i <= STATE_ACTIVE;
+                next_state_v := STATE_ACTIVE;
                 immediate_i <= '0';
                 resume_event <= '1';
+            end if;
+
+            -- Registered decodes of the state that the bank write enables
+            -- consume. They are loaded from the same next-state value as
+            -- state_i, so they always equal its decode; the write-enable
+            -- path (fanout: two 64-bit banks) starts at a flop instead of
+            -- running through the state decode (fitted seed 6: three LUT
+            -- levels, state -> target_bank0_i enable, slack -0.313 ns).
+            state_i <= next_state_v;
+            if next_state_v = STATE_ACTIVE or next_state_v = STATE_ERROR then
+                state_accepts_first_i <= '1';
+            else
+                state_accepts_first_i <= '0';
+            end if;
+            if next_state_v = STATE_ARMED then
+                state_armed_i <= '1';
+            else
+                state_armed_i <= '0';
             end if;
         end if;
     end process;
