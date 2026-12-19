@@ -127,12 +127,67 @@ static void *startup_waiting_worker(void *arg)
     return NULL;
 }
 
+/* A caller that primes RX before starting the device must be able to wait
+ * for the backend's initial transfer submission, not just for the run to be
+ * announced: until then nothing drains the device. */
+static int fake_stream_run(struct bladerf_stream *stream,
+                           bladerf_channel_layout layout)
+{
+    (void)layout;
+
+    /* The run is announced, a stale flag of the previous run is gone, and
+     * nothing is submitted yet: the wait must not return early. */
+    assert(async_wait_initial_submission(stream, 1) == BLADERF_ERR_TIMEOUT);
+
+    MUTEX_LOCK(&stream->lock);
+    stream->initial_set_submitted = true;
+    COND_BROADCAST(&stream->stream_started);
+    MUTEX_UNLOCK(&stream->lock);
+
+    assert(async_wait_initial_submission(stream, 1000) == 0);
+
+    MUTEX_LOCK(&stream->lock);
+    stream->state = STREAM_DONE;
+    MUTEX_UNLOCK(&stream->lock);
+    return 0;
+}
+
+static const struct backend_fns fake_run_backend = {
+    .stream = fake_stream_run,
+};
+
+static void test_initial_submission_wait_tracks_the_current_run(void)
+{
+    struct bladerf dev = {0};
+    struct bladerf_stream *stream = calloc(1, sizeof(*stream));
+
+    assert(stream != NULL);
+    dev.backend = &fake_run_backend;
+    stream->dev = &dev;
+    stream->state = STREAM_DONE;
+    stream->initial_set_submitted = true; /* left by the previous run */
+    assert(MUTEX_INIT(&stream->lock) == 0);
+    assert(COND_INIT(&stream->can_submit_buffer) == 0);
+    assert(COND_INIT(&stream->stream_started) == 0);
+
+    (void)async_run_stream(stream, BLADERF_RX_X1);
+
+    /* A run that is over releases any waiter. */
+    assert(async_wait_initial_submission(stream, 1) == 0);
+
+    assert(COND_DESTROY(&stream->stream_started) == 0);
+    assert(COND_DESTROY(&stream->can_submit_buffer) == 0);
+    assert(MUTEX_DESTROY(&stream->lock) == 0);
+    free(stream);
+}
+
 int main(void)
 {
     struct bladerf_stream stream = {0};
     struct sync_worker worker = {0};
 
     test_shutdown_wakes_blocked_submitters();
+    test_initial_submission_wait_tracks_the_current_run();
 
     assert(sync_worker_transfer_timeout_ms(BLADERF_RX,
                BLADERF_FORMAT_SC16_Q11_META, 1000) ==

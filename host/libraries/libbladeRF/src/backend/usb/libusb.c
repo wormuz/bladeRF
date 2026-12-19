@@ -2239,6 +2239,8 @@ static int lusb_stream(void *driver, struct bladerf_stream *stream,
          * before this backend enters its event loop. Do not reset done_flag
          * or submit the initial transfer set after that shutdown. */
         mark_stream_done(stream);
+        stream->initial_set_submitted = true;
+        COND_BROADCAST(&stream->stream_started);
         MUTEX_UNLOCK(&stream->lock);
         return 0;
     }
@@ -2391,6 +2393,12 @@ static int lusb_stream(void *driver, struct bladerf_stream *stream,
             }
         }
     }
+    /* The initial transfer set is with the kernel (or the run has failed):
+     * only now can the device's first samples be drained. A caller that
+     * must not start the device earlier waits for this in
+     * async_wait_initial_submission(). */
+    stream->initial_set_submitted = true;
+    COND_BROADCAST(&stream->stream_started);
     MUTEX_UNLOCK(&stream->lock);
 
     /* This loop is required so libusb can do callbacks and whatnot.

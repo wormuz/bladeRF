@@ -75,6 +75,10 @@ struct bladerf_stream {
     uint64_t tx_admission_generation;
     COND can_submit_buffer;
     COND stream_started;
+    /* Protected by lock; set by the backend once the initial transfer set of
+     * the current run is submitted (or the run ended before that), cleared
+     * by async_run_stream(). Broadcast on stream_started. */
+    bool initial_set_submitted;
     void *backend_data;
 };
 
@@ -153,6 +157,12 @@ int async_set_transfer_timeout(struct bladerf_stream *stream,
 /* Get the transfer timeout. This acquires stream->lock. */
 int async_get_transfer_timeout(struct bladerf_stream *stream,
                                unsigned int *transfer_timeout_ms);
+
+/* Wait until the backend has submitted the initial transfer set of the
+ * current run, or the run is no longer RUNNING. BLADERF_ERR_TIMEOUT when
+ * neither happened within timeout_ms. Acquires stream->lock. */
+int async_wait_initial_submission(struct bladerf_stream *stream,
+                                  unsigned int timeout_ms);
 
 /* Backend code is responsible for acquiring stream->lock in their callbacks */
 int async_run_stream(struct bladerf_stream *stream,

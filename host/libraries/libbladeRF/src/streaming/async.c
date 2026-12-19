@@ -723,6 +723,37 @@ int async_get_transfer_timeout(struct bladerf_stream *stream,
     return 0;
 }
 
+int async_wait_initial_submission(struct bladerf_stream *stream,
+                                  unsigned int timeout_ms)
+{
+    int status = 0;
+    uint64_t start_ns = 0;
+
+    if (bladerf_monotonic_now_ns(&start_ns) != 0) {
+        return BLADERF_ERR_UNEXPECTED;
+    }
+
+    MUTEX_LOCK(&stream->lock);
+    /* The flag is cleared when the worker accepts START and set by the
+     * backend after its initial submissions, or by async_run_stream() when
+     * the run ends without them; stream->state cannot serve here because it
+     * still reads DONE between the START request and the new run. */
+    while (!stream->initial_set_submitted) {
+        unsigned int remaining_ms;
+
+        if (bladerf_timeout_remaining_ms(start_ns, timeout_ms,
+                                         &remaining_ms) != 0) {
+            status = BLADERF_ERR_TIMEOUT;
+            break;
+        }
+        (void)COND_TIMED_WAIT(&stream->stream_started, &stream->lock,
+                              remaining_ms);
+    }
+    MUTEX_UNLOCK(&stream->lock);
+
+    return status;
+}
+
 int async_run_stream(struct bladerf_stream *stream, bladerf_channel_layout layout)
 {
     int status;
@@ -732,6 +763,8 @@ int async_run_stream(struct bladerf_stream *stream, bladerf_channel_layout layou
 
     MUTEX_LOCK(&stream->lock);
     if (stream->deinit_requested) {
+        stream->initial_set_submitted = true;
+        COND_BROADCAST(&stream->stream_started);
         MUTEX_UNLOCK(&stream->lock);
         return BLADERF_ERR_ABORTED;
     }
@@ -742,6 +775,7 @@ int async_run_stream(struct bladerf_stream *stream, bladerf_channel_layout layou
     stream->error_code = 0;
     stream->shutdown_requested = false;
     stream->state = STREAM_RUNNING;
+    stream->initial_set_submitted = false;
     stream->tx_buffer_rejected = NULL;
     stream->rx_withheld_notice_active = false;
     COND_SIGNAL(&stream->stream_started);
@@ -750,6 +784,9 @@ int async_run_stream(struct bladerf_stream *stream, bladerf_channel_layout layou
     status = dev->backend->stream(stream, layout);
 
     MUTEX_LOCK(&stream->lock);
+    /* A run that is over has nothing left to submit: release any waiter. */
+    stream->initial_set_submitted = true;
+    COND_BROADCAST(&stream->stream_started);
     shutdown_requested = stream->shutdown_requested;
     stream_error = stream->error_code;
     MUTEX_UNLOCK(&stream->lock);

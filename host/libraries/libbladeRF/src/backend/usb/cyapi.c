@@ -762,6 +762,8 @@ static int cyapi_stream(void *driver, struct bladerf_stream *stream,
          * publishing RUNNING and this backend acquiring its endpoint. */
         stream->state = STREAM_DONE;
         COND_BROADCAST(&stream->can_submit_buffer);
+        stream->initial_set_submitted = true;
+        COND_BROADCAST(&stream->stream_started);
         MUTEX_UNLOCK(&stream->lock);
         return 0;
     }
@@ -781,6 +783,8 @@ static int cyapi_stream(void *driver, struct bladerf_stream *stream,
         stream->error_code = BLADERF_ERR_UNEXPECTED;
         stream->state = STREAM_DONE;
         COND_BROADCAST(&stream->can_submit_buffer);
+        stream->initial_set_submitted = true;
+        COND_BROADCAST(&stream->stream_started);
         MUTEX_UNLOCK(&stream->lock);
         return BLADERF_ERR_UNEXPECTED;
     }
@@ -876,6 +880,8 @@ static int cyapi_stream(void *driver, struct bladerf_stream *stream,
          * path publishes it. */
         rx_transport_fault = true;
     }
+    stream->initial_set_submitted = true;
+    COND_BROADCAST(&stream->stream_started);
     MUTEX_UNLOCK(&stream->lock);
     if (status != 0) {
         goto out;

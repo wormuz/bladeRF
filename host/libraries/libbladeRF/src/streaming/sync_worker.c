@@ -970,6 +970,10 @@ static sync_worker_state exec_idle_state(struct bladerf_sync *s)
 
     } else if (requests & SYNC_WORKER_START) {
         log_verbose("%s worker: Got request to start\n", worker2str(s));
+        /* Before RUNNING is published: sync_prime_stream() waits on this. */
+        MUTEX_LOCK(&s->worker->stream->lock);
+        s->worker->stream->initial_set_submitted = false;
+        MUTEX_UNLOCK(&s->worker->stream->lock);
         MUTEX_LOCK(&s->buf_mgmt.lock);
 
         if ((s->stream_config.layout & BLADERF_DIRECTION_MASK) == BLADERF_TX) {

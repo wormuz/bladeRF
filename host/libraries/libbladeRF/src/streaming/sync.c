@@ -709,6 +709,16 @@ int sync_prime_stream(struct bladerf_sync *sync, unsigned int timeout_ms)
                                         SYNC_WORKER_STATE_RUNNING,
                                         wait_ms);
 
+    if (status == 0) {
+        /* RUNNING is published before the backend allocates and submits its
+         * initial transfers. The caller is about to start the device: with
+         * no transfer queued the FX3 cannot drain the FPGA RX FIFO, and the
+         * first samples after the epoch fence are counted as lost
+         * (sdr-scanner live418 usbmon: 7 of 10 lossy sessions had their
+         * first bulk-IN submit 8-17 ms after the RX enable). */
+        status = async_wait_initial_submission(sync->worker->stream, wait_ms);
+    }
+
     return status;
 }
 
