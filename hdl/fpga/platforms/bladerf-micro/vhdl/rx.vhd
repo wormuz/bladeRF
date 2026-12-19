@@ -260,10 +260,31 @@ begin
             sample_fifo.wdata <= writer_wdata;
         end if;
     end process;
+
+    -- The FIFO's own overflow check (wrreq and not wrfull) put its full flag
+    -- in front of the write pointer: flag register -> mask LUT with 27 loads
+    -- -> gray counter, 8.1 ns of data delay with 5.6 ns of it routing (setup
+    -- -0.259 ns, build e9534d87). The check is off for the sample FIFO.
+    -- fifo_writer admits a packet only with room for all of it plus the
+    -- words in flight (ROOM_LAG), so wrreq never meets a full FIFO:
+    -- fifo_writer_fifo_model_tb counts such writes over every packet phase
+    -- and requires zero. With the check on, such a write was dropped without
+    -- a trace; the assertion below names it in simulation.
+    -- synthesis translate_off
+    sample_fifo_no_write_when_full : process( rx_clock )
+    begin
+        if( rising_edge(rx_clock) and rx_reset = '0' ) then
+            assert not (sample_fifo.wreq = '1' and sample_fifo.wfull = '1')
+                report "RX sample FIFO written while full"
+                severity failure;
+        end if;
+    end process;
+    -- synthesis translate_on
     gen_rx_sample_fifo_full : if RX_SAMPLE_FIFO_LOG2 = 0 generate
         U_rx_sample_fifo : entity work.rx_fifo
             generic map (
-                LPM_NUMWORDS        => 2**(sample_fifo.wused'length)
+                LPM_NUMWORDS        => 2**(sample_fifo.wused'length),
+                OVERFLOW_CHECKING   => "OFF"
             ) port map (
                 aclr                => sample_fifo.aclr,
 
@@ -301,7 +322,8 @@ begin
 
         U_rx_sample_fifo : entity work.rx_fifo
             generic map (
-                LPM_NUMWORDS        => 2**RX_SAMPLE_FIFO_LOG2
+                LPM_NUMWORDS        => 2**RX_SAMPLE_FIFO_LOG2,
+                OVERFLOW_CHECKING   => "OFF"
             ) port map (
                 aclr                => sample_fifo.aclr,
 

@@ -1598,7 +1598,16 @@ begin
                     fifo_future        => fifo_future
                 );
 
-                if( fifo_full = '1' or ( meta_current.meta_written = '0' and meta_en = '1') ) then
+                -- Without META there is no per-packet room decision: the
+                -- stream used to run until fifo_full and the words already
+                -- on their way met a full FIFO, where its overflow check
+                -- dropped them (fifo_writer_fifo_model_tb META=0: 2 words
+                -- per stall). It now stops on the same room threshold as a
+                -- META packet, so wrreq never reaches a full FIFO in either
+                -- mode and the FIFO needs no overflow check in its write
+                -- pointer path.
+                if( fifo_full = '1' or ( meta_en = '0' and not fifo_enough ) or
+                    ( meta_current.meta_written = '0' and meta_en = '1') ) then
                     fifo_future.fifo_write <= '0';
                     fifo_future.state      <= HOLDOFF;
                     fifo_future.write_cycle <= fifo_current.write_cycle;

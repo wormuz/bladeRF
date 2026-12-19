@@ -28,7 +28,8 @@ entity fifo_writer_fifo_model_tb is
     generic (
         USEDW_BITS : natural := 13;
         LATENCY    : natural := 1;
-        EPISODES   : natural := 1100
+        EPISODES   : natural := 1100;
+        META       : natural := 1
     );
 end entity;
 
@@ -37,6 +38,7 @@ architecture tb of fifo_writer_fifo_model_tb is
     constant NSTREAMS   : natural := 2;
     constant CLK_PERIOD : time    := 8 ns;
     constant DEPTH      : natural := 2**USEDW_BITS;
+    constant META_EN    : std_logic := std_logic'val(2 + META);  -- '0' or '1'
 
     signal clock        : std_logic := '0';
     signal reset        : std_logic := '1';
@@ -95,7 +97,7 @@ begin
             enable                => enable,
 
             usb_speed             => '0',
-            meta_en               => '1',
+            meta_en               => META_EN,
             packet_en             => '0',
             eight_bit_mode_en     => '0',
             highly_packed_mode_en => '0',
@@ -237,6 +239,7 @@ begin
         end loop;
 
         report "fifo_writer_fifo_model_tb: LATENCY=" & integer'image(LATENCY) &
+               " META=" & integer'image(META) &
                " written=" & integer'image(written) &
                " dropped=" & integer'image(dropped) &
                " full_clocks=" & integer'image(fulls) &
