@@ -66,6 +66,7 @@ entity rx is
         link_epoch_counter         : out   unsigned(7 downto 0) := (others => '0');
         fault_sticky               : out   std_logic_vector(5 downto 0) := (others => '0');
         fault_context              : out   std_logic_vector(24 downto 0) := (others => '0');
+        fault_context_fence        : out   std_logic := '0';
         gpif_diag                  : in    std_logic_vector(2 downto 0) := (others => '0');
         abort_active               : out   std_logic := '0';
         epoch_ack                  : out   std_logic := '0';
@@ -506,6 +507,7 @@ begin
             link_epoch_counter         =>  link_epoch_counter,
             fault_sticky               =>  fault_sticky,
             fault_context              =>  fault_context,
+            fault_context_fence        =>  fault_context_fence,
             gpif_diag                  =>  gpif_diag,
             abort_active               =>  abort_active,
             epoch_ack                  =>  epoch_ack,

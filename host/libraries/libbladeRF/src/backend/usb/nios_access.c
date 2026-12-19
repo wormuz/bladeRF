@@ -1148,8 +1148,26 @@ int nios_rf_link_status_read(struct bladerf *dev, uint32_t *value)
 
 int nios_rx_fault_causes_read(struct bladerf *dev, uint32_t *value)
 {
-    return nios_8x32_read(dev, NIOS_PKT_8x32_TARGET_RX_FAULT_CAUSES, 0,
-                          value);
+    int status = nios_8x32_read(dev, NIOS_PKT_8x32_TARGET_RX_FAULT_CAUSES, 0,
+                                value);
+
+    /* A fence snapshot is not the context of a fault: fault readers get the
+     * sticky bits alone (see nios_rx_fence_context_read). */
+    if (status == 0 && (*value & NIOS_PKT_8x32_RX_CTX_FENCE_SNAPSHOT) != 0) {
+        *value &= NIOS_PKT_8x32_RX_FAULT_STICKY_MASK;
+    }
+    return status;
+}
+
+int nios_rx_fence_context_read(struct bladerf *dev, uint32_t *value)
+{
+    int status = nios_8x32_read(dev, NIOS_PKT_8x32_TARGET_RX_FAULT_CAUSES, 0,
+                                value);
+
+    if (status == 0 && (*value & NIOS_PKT_8x32_RX_CTX_FENCE_SNAPSHOT) == 0) {
+        *value = 0;
+    }
+    return status;
 }
 
 int nios_loss_counter_read(struct bladerf *dev, uint8_t half, uint32_t *value)

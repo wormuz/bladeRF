@@ -98,6 +98,9 @@ entity fifo_writer is
         clear_fault_toggle         :   in      std_logic := '0';
         fault_sticky               :   out     std_logic_vector(5 downto 0) := (others => '0');
         fault_context              :   out     std_logic_vector(24 downto 0) := (others => '0');
+        -- fault_context is the fill of the sample FIFO and the reader's state
+        -- on the clock the epoch fence dropped, not the context of a fault.
+        fault_context_fence        :   out     std_logic := '0';
         gpif_diag                  :   in      std_logic_vector(2 downto 0) := (others => '0');
         abort_active                :   out     std_logic := '0';
         -- Proof that THIS direction consumed the current epoch toggle.
@@ -190,6 +193,8 @@ architecture simple of fifo_writer is
     signal fault_context_i     : std_logic_vector(24 downto 0) := (others => '0');
     signal fault_context_shadow_i : std_logic_vector(24 downto 0) := (others => '0');
     signal fault_context_pending_i : std_logic := '0';
+    signal fault_context_fence_i : std_logic := '0';
+    signal fence_prev_i        : std_logic := '0';
     signal start_fault_pending_i : std_logic := '0';
     signal fault_fifo_full_pending_i : std_logic := '0';
     signal gpif_diag_rx        : std_logic_vector(2 downto 0) := (others => '0');
@@ -223,6 +228,11 @@ architecture simple of fifo_writer is
     -- (seed 5, 2026-12-19: -0.830 ns). One clock of delay is nothing beside
     -- the 2**PROGRESS_TIMEOUT_LOG2 watchdog interval.
     signal watchdog_paused     : std_logic := '0';
+    -- The data write seen by the watchdog, one clock late for the same
+    -- reason: fifo_write is decoded from the abort and META state, and that
+    -- decode drove the synchronous clear of all progress_count bits
+    -- (build 35a48a64: -0.288 ns, abort_active_i -> progress_count[*]).
+    signal data_write_r        : std_logic := '0';
     signal abort_active_i      : std_logic := '0';
     signal abort_active_out    : std_logic := '0';
     -- An RX epoch gate fault is a packet-boundary EVENT, not a level: its
@@ -485,12 +495,14 @@ begin
             settle_count       <= (others => '1');
             fault_sticky_i     <= (others => '0');
             fault_context_i    <= (others => '0');
+            fault_context_fence_i <= '0';
             fault_context_shadow_i <= (others => '0');
             fault_context_pending_i <= '0';
             start_fault_pending_i <= '0';
             fault_fifo_full_pending_i <= '0';
             progress_count     <= (others => '0');
             watchdog_paused    <= '0';
+            data_write_r       <= '0';
             abort_active_i     <= '0';
             stop_toggle_prev   <= '0';
             clear_toggle_prev  <= '0';
@@ -531,6 +543,7 @@ begin
             end if;
             clear_toggle_prev <= clear_fault_toggle;
             watchdog_paused <= rx_epoch_discard_active or rx_epoch_gate_fault;
+            data_write_r    <= fifo_write and not pad_write;
 
             -- Keep a continuously refreshed diagnostic sample. The timeout
             -- decision is pipelined below, so the shadow preserves the values
@@ -585,6 +598,7 @@ begin
                 -- A new epoch restarts both watchdogs from nothing-seen.
                 progress_count    <= (others => '0');
                 fault_context_i   <= (others => '0');
+                fault_context_fence_i <= '0';
             elsif( link_active_i = '1' ) then
                 if( usb_speed /= latched_usb_speed ) then
                     speed_mismatch <= '1';
@@ -611,7 +625,7 @@ begin
                     -- suppression as a second no-progress transport fault
                     -- would report the wrong cause.
                     progress_count   <= (others => '0');
-                elsif( fifo_write = '1' and pad_write = '0' ) then
+                elsif( data_write_r = '1' ) then
                     progress_count   <= (others => '0');
                 elsif( progress_count(PROGRESS_TIMEOUT_LOG2) = '0' ) then
                     -- Saturates instead of wrapping: once the top bit is
@@ -641,9 +655,11 @@ begin
             if( start_link_pulse = '1' ) then
                 fault_sticky_i <= (others => '0');
                 fault_context_i <= (others => '0');
+                fault_context_fence_i <= '0';
             elsif( clear_fault_pulse = '1' ) then
                 fault_sticky_i <= (others => '0');
                 fault_context_i <= (others => '0');
+                fault_context_fence_i <= '0';
             end if;
 
             if( usb_speed /= latched_usb_speed and link_active_i = '1' and start_link_pulse = '0' ) then
@@ -696,7 +712,20 @@ begin
                         fault_sticky_i(FAULT_BIT_FIFO_FULL_AT_STALL) <= '1';
                     end if;
                     fault_context_i <= fault_context_shadow_i;
+                    fault_context_fence_i <= '0';
                 end if;
+            end if;
+
+            -- Epoch fence dropped with no stall published: keep what the
+            -- reader looked like on that clock (same snapshot layout as the
+            -- stall context). The host reads it beside the RX loss counter;
+            -- a later stall overwrites it and clears the mark.
+            fence_prev_i <= rx_epoch_discard_active;
+            if( fence_prev_i = '1' and rx_epoch_discard_active = '0' and
+                fault_context_pending_i = '0' and
+                fault_sticky_i(FAULT_BIT_GPIF_TIMEOUT) = '0' ) then
+                fault_context_i       <= fault_context_shadow_i;
+                fault_context_fence_i <= '1';
             end if;
 
             -- FAULT_BIT_PROTOCOL_ERROR is never set: see protocol_violation
@@ -748,6 +777,7 @@ begin
     link_epoch_counter        <= epoch_counter;
     fault_sticky              <= fault_sticky_i;
     fault_context             <= fault_context_i;
+    fault_context_fence       <= fault_context_fence_i;
     abort_active_out          <= abort_active_i or rx_epoch_gate_fault;
     abort_active              <= abort_active_out;
     gate_fault_edge           <= rx_epoch_gate_fault and not gate_fault_d;

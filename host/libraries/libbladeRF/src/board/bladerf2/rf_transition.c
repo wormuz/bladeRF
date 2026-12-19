@@ -1215,6 +1215,7 @@ static void *rx_fault_monitor_task(void *arg)
         uint8_t rx_epoch_gate_state = 0;
         uint8_t rx_epoch_gate_id = 0;
         uint64_t rx_loss_count = 0;
+        uint32_t rx_fence_ctx = 0;
         uint64_t tx_loss_count = 0;
         uint64_t tx_loss_count_observation_sequence = 0;
         uint32_t tx_retune2_failure_count = 0;
@@ -1357,6 +1358,17 @@ static void *rx_fault_monitor_task(void *arg)
                     _rx_fault_monitor_stage(board_data, "NIOS loss count");
                     loss_count_status = dev->board->get_loss_event_count(
                         dev, BLADERF_RX, &rx_loss_count);
+                    /* What the FPGA saw when this epoch's fence dropped
+                     * (sample FIFO fill, writer and GPIF reader state; 0 when
+                     * the image has no fence snapshot or a stall context
+                     * replaced it). Read only when the counter moved: it goes
+                     * into that loss report and costs a NIOS round trip. */
+                    if (loss_count_status == 0 &&
+                        rx_loss_count !=
+                            board_data->rx_fpga_loss_count_last &&
+                        nios_rx_fence_context_read(dev, &rx_fence_ctx) != 0) {
+                        rx_fence_ctx = 0;
+                    }
                 } else if (status == 0 && should_poll) {
                     loss_count_status = BLADERF_ERR_UNSUPPORTED;
                 }
@@ -3153,10 +3165,11 @@ static void *rx_fault_monitor_task(void *arg)
                  * without it a report could not be told from a stale count
                  * (sdr-scanner live417: 96804 with no baseline in the log). */
                 log_warning("%s: FPGA RX loss counter %" PRIu64 " -> %" PRIu64
-                            " (+%" PRIu64 ") transaction=%u epoch=%u\n",
+                            " (+%" PRIu64 ") transaction=%u epoch=%u"
+                            " fence_ctx=0x%08x\n",
                             __FUNCTION__, rx_loss_prev, rx_loss_count,
                             rx_loss_count - rx_loss_prev, transaction_id,
-                            (unsigned)epoch_id);
+                            (unsigned)epoch_id, rx_fence_ctx);
                 bladerf2_rx_fpga_loss(
                     dev, transaction_id, epoch_id, rx_loss_count,
                     observed_requested_rx_lo_hz,

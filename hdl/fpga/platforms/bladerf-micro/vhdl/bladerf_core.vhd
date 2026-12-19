@@ -390,6 +390,7 @@ architecture core_bladerf of bladerf_core is
 
     signal rx_fault_sticky        : std_logic_vector(5 downto 0);
     signal rx_fault_context       : std_logic_vector(24 downto 0);
+    signal rx_fault_context_fence : std_logic;
     signal tx_fault_sticky        : std_logic_vector(4 downto 0);
     signal rx_abort_active        : std_logic;
     signal tx_abort_active        : std_logic;
@@ -1557,7 +1558,9 @@ begin
     rx_epoch_ts_hi_sys  <= rx_epoch_snapshot_sys(63 downto 32);
     rx_epoch_ts_lo_sys  <= rx_epoch_snapshot_sys(31 downto 0);
 
-    rx_fault_causes_word <= '0' & rx_fault_context & rx_fault_sticky;
+    -- Bit 31: the context is a snapshot taken when the epoch fence came
+    -- down with no stall fault latched (NIOS_PKT_8x32_RX_CTX_FENCE_SNAPSHOT).
+    rx_fault_causes_word <= rx_fault_context_fence & rx_fault_context & rx_fault_sticky;
 
     U_rx_fault_causes_handshake : entity work.handshake
         generic map ( DATA_WIDTH => 32 )
@@ -1998,6 +2001,7 @@ begin
             link_epoch_counter         => rx_link_epoch_counter,
             fault_sticky               => rx_fault_sticky,
             fault_context              => rx_fault_context,
+            fault_context_fence        => rx_fault_context_fence,
             abort_active               => rx_abort_active,
             epoch_ack                  => rx_epoch_ack,
             epoch_valid                => rx_epoch_valid,

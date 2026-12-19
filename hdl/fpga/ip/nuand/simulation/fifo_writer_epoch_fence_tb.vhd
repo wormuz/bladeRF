@@ -42,6 +42,7 @@ architecture tb of fifo_writer_epoch_fence_tb is
     signal link_active : std_logic;
     signal fault_sticky : std_logic_vector(5 downto 0);
     signal fault_context : std_logic_vector(24 downto 0);
+    signal fence_mark : std_logic;
     signal gpif_diag : std_logic_vector(2 downto 0) := (others => '0');
     signal abort_active : std_logic;
     signal epoch_counter : unsigned(7 downto 0);
@@ -132,6 +133,7 @@ begin
             link_epoch_counter => epoch_counter,
             fault_sticky => fault_sticky,
             fault_context => fault_context,
+            fault_context_fence => fence_mark,
             gpif_diag => gpif_diag,
             abort_active => abort_active
         );
@@ -242,10 +244,19 @@ begin
             severity failure;
 
         discard_active <= '0';
+        -- The fence drop publishes the reader snapshot, marked as such.
+        for i in 1 to 3 loop wait until rising_edge(clock); end loop;
+        wait for 1 ns;
+        assert fence_mark = '1' and fault_sticky = "000000"
+            report "fence drop did not publish the reader snapshot"
+            severity failure;
+        assert fault_context(13 downto 5) = fifo_usedw(11 downto 3)
+            report "fence snapshot does not carry the sample FIFO fill"
+            severity failure;
 
         -- A terminal RX gate fault must not erase a transport watchdog event
         -- that matured immediately before the gate fault was observed.
-        for i in 1 to 18 loop wait until rising_edge(clock); end loop;
+        for i in 1 to 15 loop wait until rising_edge(clock); end loop;
         wait until falling_edge(clock);
         epoch_gate_fault <= '1';
         wait until rising_edge(clock);
@@ -299,7 +310,7 @@ begin
         assert fault_sticky(2) = '1' and fault_sticky(5) = '1'
             report "full FIFO stall was not classified as GPIF backpressure"
             severity failure;
-        assert fault_context(1) = '1' and fault_context(2) = '1'
+        assert fence_mark = '0' and fault_context(1) = '1' and fault_context(2) = '1'
             report "stall context did not preserve valid input and HOLDOFF state"
             severity failure;
         -- Sample fill in 1/512 of the 4096-word FIFO: the top nine count bits.

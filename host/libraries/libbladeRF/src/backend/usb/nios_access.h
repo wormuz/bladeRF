@@ -300,6 +300,16 @@ int nios_rf_link_status_read(struct bladerf *dev, uint32_t *value);
 /** Read coherent sticky RX FIFO-writer cause bits (0..4). */
 int nios_rx_fault_causes_read(struct bladerf *dev, uint32_t *value);
 
+/**
+ * Read the RX reader snapshot the FPGA took when the epoch fence dropped.
+ *
+ * @param[out]  value   The causes word with the snapshot mark set, or 0 when
+ *                      the context field holds a stall context or nothing.
+ *
+ * @return 0 on success, BLADERF_ERR_* code on error.
+ */
+int nios_rx_fence_context_read(struct bladerf *dev, uint32_t *value);
+
 /* Pre-trigger ring depth in samples, fixed by the gateware (DEPTH_LOG2 = 12
  * in bladerf_core.vhd). Here so callers can size a buffer without guessing;
  * a mismatch would silently truncate or over-read a drain. */

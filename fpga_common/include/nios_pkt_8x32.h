@@ -433,6 +433,11 @@
 #define NIOS_PKT_8x32_RX_CTX_META_FIFO_USEDW_SHIFT   20
 #define NIOS_PKT_8x32_RX_CTX_META_FIFO_USEDW_MASK    0x7ff00000u /* exact entries */
 #define NIOS_PKT_8x32_RX_FAULT_CAUSES_MASK           0x7fffffffu
+/* Set when the context bits are not a stall context but the same snapshot
+ * taken on the clock the RX epoch fence dropped with no stall published
+ * (sample FIFO fill, writer and GPIF reader state the epoch opened with). */
+#define NIOS_PKT_8x32_RX_CTX_FENCE_SNAPSHOT          (1u << 31)
+#define NIOS_PKT_8x32_RX_FAULT_STICKY_MASK           0x0000003fu
 
 /* Cumulative deferred NIOS fastlock execution failures. addr 0 is RX, addr 1
  * is TX. Unlike the request ACK, these counters change only after a queued
