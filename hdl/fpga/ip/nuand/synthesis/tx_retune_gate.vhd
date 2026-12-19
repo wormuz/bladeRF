@@ -345,7 +345,9 @@ begin
                            target_reached_target_i = '1')) or
            state_i = STATE_MUTED or state_i = STATE_ERROR or
            (state_i = STATE_ARMED and
-            (immediate_i = '1' or target_reached_i = '1')) then
+            (immediate_i = '1' or target_reached_i = '1' or
+             (replacement_compare_pending_i = '1' and
+              target_reached_target_i = '1'))) then
             muted_i <= '1';
         else
             muted_i <= '0';
@@ -468,7 +470,13 @@ begin
                 elsif state_i = STATE_ARMED then
                     -- A simultaneous new ARM is captured into the bank that
                     -- remains inactive after the pending comparison resolves.
-                    if arm_immediate = '1' or due_now then
+                    -- A replacement whose target has already been reached
+                    -- mutes on this edge, as a first ARM does: muted_i is
+                    -- already high in this clock (process due), and without
+                    -- this term it dropped again for the clock(s) the bank
+                    -- order compare takes to select the new target.
+                    if arm_immediate = '1' or due_now or
+                       target_reached_target_i = '1' then
                         next_state_v := STATE_MUTED;
                         replacement_compare_pending_i <= '0';
                         mute_start_timestamp_i <= timestamp;
@@ -481,7 +489,12 @@ begin
                 end if;
             elsif state_i = STATE_ARMED then
                 replacement_compare_pending_i <= '0';
-                if immediate_i = '1' or due_now then
+                -- While the bank order compare of a replacement is pending,
+                -- the replacement target itself is watched: a target reached
+                -- in that clock is the earlier of the two by definition.
+                if immediate_i = '1' or due_now or
+                   (replacement_compare_pending_i = '1' and
+                    target_reached_target_i = '1') then
                     next_state_v := STATE_MUTED;
                     mute_start_timestamp_i <= timestamp;
                     mute_start_event <= '1';
