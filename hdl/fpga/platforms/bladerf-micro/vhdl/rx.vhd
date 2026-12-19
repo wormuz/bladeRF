@@ -242,8 +242,7 @@ begin
     gen_rx_sample_fifo_full : if RX_SAMPLE_FIFO_LOG2 = 0 generate
         U_rx_sample_fifo : entity work.rx_fifo
             generic map (
-                LPM_NUMWORDS        => 2**(sample_fifo.wused'length),
-                OVERFLOW_CHECKING   => "OFF"   -- the guard is in fifo_writer.fifo_write (same term, one level less)
+                LPM_NUMWORDS        => 2**(sample_fifo.wused'length)
             ) port map (
                 aclr                => sample_fifo.aclr,
 
@@ -281,8 +280,7 @@ begin
 
         U_rx_sample_fifo : entity work.rx_fifo
             generic map (
-                LPM_NUMWORDS        => 2**RX_SAMPLE_FIFO_LOG2,
-                OVERFLOW_CHECKING   => "OFF"   -- the guard is in fifo_writer.fifo_write (same term, one level less)
+                LPM_NUMWORDS        => 2**RX_SAMPLE_FIFO_LOG2
             ) port map (
                 aclr                => sample_fifo.aclr,
 
