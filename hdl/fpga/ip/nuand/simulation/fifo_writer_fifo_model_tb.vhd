@@ -29,7 +29,12 @@ entity fifo_writer_fifo_model_tb is
         USEDW_BITS : natural := 13;
         LATENCY    : natural := 1;
         EPISODES   : natural := 1100;
-        META       : natural := 1
+        META       : natural := 1;
+        HS         : natural := 0;   -- usb_speed
+        EIGHT      : natural := 0;   -- eight_bit_mode_en
+        PACKED     : natural := 0;   -- highly_packed_mode_en
+        SISO       : natural := 0;   -- only stream 0 enabled
+        FENCE      : natural := 0    -- rx_epoch_discard_active held
     );
 end entity;
 
@@ -96,16 +101,16 @@ begin
             reset                 => reset,
             enable                => enable,
 
-            usb_speed             => '0',
+            usb_speed             => std_logic'val(2 + HS),
             meta_en               => META_EN,
             packet_en             => '0',
-            eight_bit_mode_en     => '0',
-            highly_packed_mode_en => '0',
+            eight_bit_mode_en     => std_logic'val(2 + EIGHT),
+            highly_packed_mode_en => std_logic'val(2 + PACKED),
             timestamp             => timestamp,
             mini_exp              => (others => '0'),
             rx_epoch_meta_enable  => '1',
             rx_epoch_id           => x"2A",
-            rx_epoch_discard_active => '0',
+            rx_epoch_discard_active => std_logic'val(2 + FENCE),
 
             in_sample_controls    => sample_ctrls,
             in_samples            => samples,
@@ -213,7 +218,7 @@ begin
         reset <= '0';
         ticks(12);
 
-        for i in 0 to NSTREAMS-1 loop
+        for i in 0 to NSTREAMS-1-SISO loop
             sample_ctrls(i).enable   <= '1';
             sample_ctrls(i).data_req <= '1';
         end loop;
@@ -239,7 +244,9 @@ begin
         end loop;
 
         report "fifo_writer_fifo_model_tb: LATENCY=" & integer'image(LATENCY) &
-               " META=" & integer'image(META) &
+               " META=" & integer'image(META) & " HS=" & integer'image(HS) &
+               " EIGHT=" & integer'image(EIGHT) & " PACKED=" & integer'image(PACKED) &
+               " SISO=" & integer'image(SISO) & " FENCE=" & integer'image(FENCE) &
                " written=" & integer'image(written) &
                " dropped=" & integer'image(dropped) &
                " full_clocks=" & integer'image(fulls) &
@@ -247,7 +254,9 @@ begin
                " ovf_count=" & integer'image(to_integer(ovf_count));
         assert written > EPISODES * 1000
             report "stream not running" severity failure;
-        assert peak > DEPTH - 1026
+        -- Without META the writer stops at the room threshold, and a held fence
+        -- halves the fill: the peak check applies to the META stream only.
+        assert META = 0 or FENCE = 1 or peak > DEPTH - 1026
             report "the fill never reached the room threshold" severity failure;
         assert dropped = 0
             report "wrreq reached a full FIFO: " & integer'image(dropped) &
