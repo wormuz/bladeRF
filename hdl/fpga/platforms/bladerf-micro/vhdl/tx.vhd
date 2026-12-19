@@ -170,19 +170,21 @@ architecture arch of tx is
     signal tx_fifo_flush_release_complete  : std_logic;
     signal tx_fifo_flush_write_drain_ready : std_logic;
 
+    signal timestamp_reset_i : std_logic := '1';
 begin
 
     fault_flush_aclr <= tx_fifo_flush_aclr;
+    timestamp_reset <= timestamp_reset_i;
 
     set_timestamp_reset : process(tx_clock, tx_reset)
     begin
         if( tx_reset = '1' ) then
-            timestamp_reset <= '1';
+            timestamp_reset_i <= '1';
         elsif( rising_edge(tx_clock) ) then
             if( meta_en = '1' ) then
-                timestamp_reset <= '0';
+                timestamp_reset_i <= '0';
             else
-                timestamp_reset <= '1';
+                timestamp_reset_i <= '1';
             end if;
         end if;
     end process;
@@ -488,7 +490,7 @@ begin
             clock                => tx_clock,
             reset                => tx_reset,
             timestamp            => tx_timestamp,
-            timestamp_reset      => timestamp_reset,
+            timestamp_reset      => timestamp_reset_i,
             arm                  => retune_gate_arm and not tx_fifo_reader_block_tx,
             arm_immediate        => retune_gate_immediate,
             target_timestamp     => retune_gate_target,
