@@ -169,6 +169,10 @@ architecture arch of rx is
     signal rx_mux_mode              : rx_mux_mode_t       := RX_MUX_NORMAL;
 
     signal sample_fifo              : rx_fifo_t           := RX_FIFO_T_DEFAULT;
+    -- fifo_writer's write strobe and data, one register before the sample
+    -- FIFO (see sample_fifo_write_reg).
+    signal writer_wreq              : std_logic;
+    signal writer_wdata             : std_logic_vector(sample_fifo.wdata'range);
     signal loopback_fifo            : loopback_fifo_t     := LOOPBACK_FIFO_T_DEFAULT;
     signal meta_fifo                : meta_fifo_rx_t      := META_FIFO_RX_T_DEFAULT;
 
@@ -239,6 +243,22 @@ begin
     -- RX sample FIFO
     sample_fifo.aclr   <= sample_fifo_raclr;
     sample_fifo.wclock <= rx_clock;
+
+    -- The sample FIFO is 64 M10K blocks spread over the device; its write
+    -- enables were reached from fifo_writer's state through a mask LUT and
+    -- the FIFO's own decode in one 8 ns clock (9.0 ns of data delay, 6.1 ns
+    -- of it routing; setup -0.290 ns, build 36027e4b). This register is the
+    -- only source of that decode, so the fitter places it by the RAM blocks.
+    -- fifo_writer keeps the word in flight free (FIFO_WRITE_LATENCY).
+    sample_fifo_write_reg : process( rx_clock, rx_reset )
+    begin
+        if( rx_reset = '1' ) then
+            sample_fifo.wreq <= '0';
+        elsif( rising_edge(rx_clock) ) then
+            sample_fifo.wreq  <= writer_wreq;
+            sample_fifo.wdata <= writer_wdata;
+        end if;
+    end process;
     gen_rx_sample_fifo_full : if RX_SAMPLE_FIFO_LOG2 = 0 generate
         U_rx_sample_fifo : entity work.rx_fifo
             generic map (
@@ -456,6 +476,7 @@ begin
             NUM_STREAMS           => NUM_STREAMS,
             FIFO_USEDW_WIDTH      => sample_fifo.wused'length,
             FIFO_DEPTH_LOG2       => RX_SAMPLE_FIFO_LOG2,
+            FIFO_WRITE_LATENCY    => 1,
             FIFO_DATA_WIDTH       => sample_fifo.wdata'length,
             META_FIFO_USEDW_WIDTH => meta_fifo.wused'length,
             META_FIFO_DATA_WIDTH  => meta_fifo.wdata'length
@@ -492,8 +513,8 @@ begin
 
             fifo_full           =>  sample_fifo.wfull,
             fifo_usedw          =>  sample_fifo.wused,
-            fifo_data           =>  sample_fifo.wdata,
-            fifo_write          =>  sample_fifo.wreq,
+            fifo_data           =>  writer_wdata,
+            fifo_write          =>  writer_wreq,
 
             packet_control      =>  packet_control,
             packet_ready        =>  packet_ready,

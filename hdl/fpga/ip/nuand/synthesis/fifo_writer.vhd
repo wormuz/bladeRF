@@ -33,6 +33,9 @@ entity fifo_writer is
         -- log2 of the real sample FIFO depth in write words when fifo_usedw
         -- is a zero-extended count of a smaller FIFO; 0: FIFO_USEDW_WIDTH.
         FIFO_DEPTH_LOG2       : natural := 0;
+        -- Register stages between fifo_write/fifo_data and the FIFO (rx.vhd);
+        -- the packet decision keeps that many more words free (ROOM_LAG).
+        FIFO_WRITE_LATENCY    : natural := 0;
         FIFO_DATA_WIDTH       : natural := 32;
         META_FIFO_USEDW_WIDTH : natural := 5;
         META_FIFO_DATA_WIDTH  : natural := 128;
@@ -350,6 +353,11 @@ architecture simple of fifo_writer is
 
     signal meta_fifo_used_v_r : unsigned(meta_fifo_usedw'length downto 0) := (others => '0');
     signal fifo_used_v_r      : unsigned(fifo_usedw'length downto 0) := (others => '0');
+    -- fifo_full one clock late, for the pad decision: the FIFO's full compare
+    -- straight into pad_write_byte closed by seed only (-0.218 ns, seed 6,
+    -- c0e68ca5). A pad word belongs to a packet whose room the room check
+    -- already kept free, so full cannot rise inside it.
+    signal fifo_full_r        : std_logic := '0';
 
     function both_streams_enabled( controls : sample_controls_t ) return boolean is
     begin
@@ -781,6 +789,22 @@ begin
         -- 0bb5f16d).
         constant DWORDS_PER_WRITE : natural := FIFO_DATA_WIDTH / 32;
         constant META_MAX    : natural := 2**meta_fifo_usedw'length;
+        -- Words the packet decision cannot see. Packets follow each other
+        -- with no idle clock, a word per clock, so between the fill that
+        -- fifo_enough reflects and the first word of the packet it admits
+        -- lie: 1 + FIFO_WRITE_LATENCY words still on their way to the FIFO's
+        -- write pointer, 3 clocks of wrusedw register (rx_fifo
+        -- DELAY_WRUSEDW = 1), fifo_used_v_r and fifo_enough, and 1 clock
+        -- from the decision to the packet's META write: 5 +
+        -- FIFO_WRITE_LATENCY words. The packet is dma_buf_size /
+        -- DWORDS_PER_WRITE words and the compare below is strict, which
+        -- covers one of them; ROOM_LAG is the rest. Without it a reader that
+        -- stopped at the wrong packet phase left the packet short of room:
+        -- wrreq met a full FIFO and its overflow check dropped words the
+        -- writer had counted (fifo_writer_fifo_model_tb: 2 words in 1100
+        -- phases on the RTL before this allowance; with it the worst phase
+        -- ends exactly full).
+        constant ROOM_LAG    : natural := 4 + FIFO_WRITE_LATENCY;
         variable fence_reserve_v : natural range 0 to FIFO_MAX / 2 := 0;
         variable fifo_used_v : unsigned(fifo_usedw'length downto 0) := (others => '0');
         variable meta_fifo_used_v : unsigned(meta_fifo_usedw'length downto 0) := (others => '0');
@@ -790,6 +814,7 @@ begin
             fifo_used_v := (others => '0');
             meta_fifo_used_v_r <= (others => '0');
             fifo_used_v_r <= (others => '0');
+            fifo_full_r <= '0';
         elsif( rising_edge(clock) ) then
             -- the outputs of the dcfifo are not registered so give the long combinatorial
             -- data path, let's register the values. one extra clock cycle will not change
@@ -803,6 +828,7 @@ begin
                 fifo_used_v := resize(unsigned(fifo_usedw), fifo_used_v'length);
             end if;
             fifo_used_v_r <= fifo_used_v;
+            fifo_full_r <= fifo_full;
             meta_fifo_used_v := unsigned(meta_fifo_full & meta_fifo_usedw);
             meta_fifo_used_v_r <= meta_fifo_used_v;
 
@@ -825,7 +851,7 @@ begin
             else
                 fence_reserve_v := 0;
             end if;
-            if( fifo_full = '0' and ((FIFO_MAX - fifo_used_v_r) > ( dma_buf_size / DWORDS_PER_WRITE ) + fence_reserve_v) and
+            if( fifo_full = '0' and ((FIFO_MAX - fifo_used_v_r) > ( dma_buf_size / DWORDS_PER_WRITE ) + fence_reserve_v + ROOM_LAG) and
                 ( ( meta_en = '1' and meta_fifo_full = '0' and ( META_MAX - 4 ) > meta_fifo_used_v_r )
                    or (meta_en = '0') ) ) then
                 fifo_enough <= true;
@@ -1175,7 +1201,7 @@ begin
             pad_write_byte <= (others => '0');
             if( meta_state_current(META_ABORTED_BIT) = '1' and
                 abort_ctl = '0' and enable = '1' and meta_en = '1' and
-                packet_en = '0' and link_active_i = '1' and fifo_full = '0' and
+                packet_en = '0' and link_active_i = '1' and fifo_full_r = '0' and
                 pkt_open = '1' ) then
                 if( pad_room ) then
                     pad_write <= '1';
