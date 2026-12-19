@@ -214,7 +214,10 @@ begin
         -- With no sample writes, advance through threshold detection so the
         -- watchdog has staged a pending event. A fence on the following edge
         -- must not erase a fault already detected before the fence.
-        for i in 1 to 14 loop wait until rising_edge(clock); end loop;
+        -- One clock more than the threshold itself: the watchdog reads a
+        -- registered copy of the fence, so it restarts one clock after the
+        -- fence drops.
+        for i in 1 to 15 loop wait until rising_edge(clock); end loop;
         wait until falling_edge(clock);
         discard_active <= '1';
         wait until rising_edge(clock);
@@ -242,7 +245,7 @@ begin
 
         -- A terminal RX gate fault must not erase a transport watchdog event
         -- that matured immediately before the gate fault was observed.
-        for i in 1 to 17 loop wait until rising_edge(clock); end loop;
+        for i in 1 to 18 loop wait until rising_edge(clock); end loop;
         wait until falling_edge(clock);
         epoch_gate_fault <= '1';
         wait until rising_edge(clock);

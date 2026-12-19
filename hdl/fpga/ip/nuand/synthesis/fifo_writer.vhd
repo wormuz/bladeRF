@@ -213,6 +213,13 @@ architecture simple of fifo_writer is
     signal progress_count      : unsigned(PROGRESS_TIMEOUT_LOG2 downto 0)
                                     := (others => '0');
     signal wrote_this_epoch    : std_logic := '0';
+    -- Registered copy of the epoch fence for the watchdog only. The fence
+    -- is decoded combinationally from the epoch controller's arm/abort
+    -- flags; feeding it straight into the 22-bit counter clear and the
+    -- fault-pending enable put those flags on 90 failing setup paths
+    -- (seed 5, 2026-12-19: -0.830 ns). One clock of delay is nothing beside
+    -- the 2**PROGRESS_TIMEOUT_LOG2 watchdog interval.
+    signal watchdog_paused     : std_logic := '0';
     signal abort_active_i      : std_logic := '0';
     signal abort_active_out    : std_logic := '0';
     -- An RX epoch gate fault is a packet-boundary EVENT, not a level: its
@@ -475,6 +482,7 @@ begin
             start_fault_pending_i <= '0';
             fault_fifo_full_pending_i <= '0';
             progress_count     <= (others => '0');
+            watchdog_paused    <= '0';
             abort_active_i     <= '0';
             stop_toggle_prev   <= '0';
             clear_toggle_prev  <= '0';
@@ -514,6 +522,7 @@ begin
                 clear_fault_pulse := '1';
             end if;
             clear_toggle_prev <= clear_fault_toggle;
+            watchdog_paused <= rx_epoch_discard_active or rx_epoch_gate_fault;
 
             -- Keep a continuously refreshed diagnostic sample. The timeout
             -- decision is pipelined below, so the shadow preserves the values
@@ -586,8 +595,7 @@ begin
                     -- returns. Measured before this: rx_fault=1 at TX
                     -- disable in every RX+TX session, from this counter.
                     progress_count   <= (others => '0');
-                elsif( rx_epoch_discard_active = '1' or
-                      rx_epoch_gate_fault = '1' ) then
+                elsif( watchdog_paused = '1' ) then
                     -- Fencing is an expected data-plane pause. Restart the
                     -- watchdog after the gate admits the next valid epoch.
                     -- A terminal gate fault is already reported by the RX
@@ -650,8 +658,7 @@ begin
                 start_fault_pending_i <= '0';
                 fault_context_pending_i <= '0';
             elsif( link_active_i = '1' and enable = '1' and
-                   rx_epoch_discard_active = '0' and
-                   rx_epoch_gate_fault = '0' and
+                   watchdog_paused = '0' and
                    progress_count(PROGRESS_TIMEOUT_LOG2) = '1' ) then
                 if( wrote_this_epoch = '0' and
                     fault_sticky_i(FAULT_BIT_START_NO_PROGRESS) = '0' and
