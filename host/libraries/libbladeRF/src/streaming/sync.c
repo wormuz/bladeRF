@@ -3195,6 +3195,16 @@ int sync_tx(struct bladerf_sync *s,
                         if (s->meta.msg_num >= s->meta.msg_per_buf) {
                             assert(s->meta.msg_num == s->meta.msg_per_buf);
 
+                            if (op.flush && samples_written == num_samples) {
+                                /* This buffer ends the burst: tell the FPGA
+                                 * reader that running dry after its last
+                                 * message is intended. */
+                                metadata_mark_tx_burst_end(
+                                    (uint8_t *)b->buffers[b->prod_i] +
+                                    (s->meta.msg_per_buf - 1) *
+                                        s->meta.msg_size);
+                            }
+
                             /* Submit buffer of samples for transmission */
                             status = advance_tx_buffer(s, b, call_start_ns,
                                                        timeout_ms);

@@ -213,6 +213,7 @@ architecture simple of fifo_reader is
         meta_pkt_sop    : std_logic;
         meta_pkt_eop    : std_logic;
         skip_padding    : std_logic;
+        burst_end       : std_logic;
         meta_read       : std_logic;
         meta_cache      : std_logic_vector(META_FIFO_DATA_WIDTH-1 downto 0);
         meta_p_time     : unsigned(63 downto 0);
@@ -241,6 +242,7 @@ architecture simple of fifo_reader is
         meta_pkt_sop    => '0',
         meta_pkt_eop    => '0',
         skip_padding    => '0',
+        burst_end       => '0',
         meta_read       => '0',
         meta_cache      => (others => '0'),
         meta_p_time     => (others => '-'),
@@ -940,6 +942,8 @@ begin
                        meta_future.meta_read <= '1';
                        meta_future.meta_header <= unsigned(meta_current.meta_fifo_data(95 downto 32));
                        meta_future.meta_header_valid <= '1';
+                       -- Flags word bit 0: last buffer of a burst (host sync_tx BURST_END).
+                       meta_future.burst_end <= meta_current.meta_fifo_data(96);
                        if unsigned(meta_current.meta_fifo_data(95 downto 32)) = 0 then
                            meta_future.meta_header_is_now <= '1';
                        else
@@ -1532,6 +1536,9 @@ begin
             underflow_detected <= '0';
             if( enable = '1' and underflow_suppress = '0' and
                 sample_fifo_starved_i = '1' and
+                -- The FIFO running dry at the boundary of a buffer the host
+                -- marked as the last of its burst is the end of the burst.
+                not (meta_current.burst_end = '1' and meta_current.state = META_LOAD) and
                 (meta_en = '0' or (meta_en = '1' and meta_current.meta_time_go = '1')) ) then
                 underflow_detected <= '1';
             end if;

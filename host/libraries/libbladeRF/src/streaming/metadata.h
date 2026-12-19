@@ -152,6 +152,18 @@ static inline bool metadata_tx_packet_payload_length_bytes(
 #define METADATA_RX_CLIPPING_RX1    (1u << 8)
 #define METADATA_RX_CLIPPING_RX2    (1u << 9)
 
+/* TX sample-META flags word, bit 0: this message is the last of its burst.
+ * The FPGA reader runs dry right after it by design, so it must not report
+ * that as an underrun (fifo_reader.vhd, meta header bit 96). */
+#define METADATA_TX_BURST_END (1u << 0)
+
+static inline void metadata_mark_tx_burst_end(uint8_t *header)
+{
+    uint32_t flags = HOST_TO_LE32(METADATA_TX_BURST_END);
+
+    memcpy(&header[METADATA_FLAGS_OFFSET], &flags, METADATA_FLAGS_SIZE);
+}
+
 static inline uint8_t metadata_get_rx_clipping_flags(const uint8_t *header)
 {
     uint32_t tag;

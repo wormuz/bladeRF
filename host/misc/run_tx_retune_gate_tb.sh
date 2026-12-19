@@ -35,7 +35,8 @@ ghdl -a --std=08 \
     "${repo_root}/hdl/fpga/platforms/common/bladerf/vhdl/fx3_gpif_p.vhd" \
     "${repo_root}/hdl/fpga/ip/nuand/synthesis/fifo_reader.vhd" \
     "${repo_root}/hdl/fpga/ip/nuand/simulation/fifo_reader_tb.vhd" \
-    "${repo_root}/hdl/fpga/ip/nuand/simulation/fifo_reader_edge_tb.vhd"
+    "${repo_root}/hdl/fpga/ip/nuand/simulation/fifo_reader_edge_tb.vhd" \
+    "${repo_root}/hdl/fpga/ip/nuand/simulation/fifo_reader_burst_end_tb.vhd"
 
 ghdl -e --std=08 fifo_reader_tb
 ghdl -r --std=08 fifo_reader_tb --assert-level=error --stop-time=70us
@@ -116,3 +117,11 @@ ghdl -r --std=08 fifo_reader_edge_tb --assert-level=error \
 
 ghdl -e --std=08 tx_dac_output_tb
 ghdl -r --std=08 tx_dac_output_tb --assert-level=error
+
+# End of a burst: dry FIFO after an unmarked buffer is an underflow, after a
+# buffer marked as the last of its burst it is not, inside it still is.
+ghdl -e --std=08 fifo_reader_burst_end_tb
+ghdl -r --std=08 fifo_reader_burst_end_tb -gEND_FLAG=false --assert-level=error
+ghdl -r --std=08 fifo_reader_burst_end_tb -gEND_FLAG=true --assert-level=error
+ghdl -r --std=08 fifo_reader_burst_end_tb -gEND_FLAG=true -gTRUNCATED=true \
+    --assert-level=error
