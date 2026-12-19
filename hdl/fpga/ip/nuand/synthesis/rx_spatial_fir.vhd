@@ -104,10 +104,8 @@ architecture rtl of rx_spatial_fir is
     type c17_t        is array (0 to NCOEF-1) of signed(16 downto 0);
     type prod_t       is array (0 to NCOEF-1) of signed(PROD_W-1 downto 0);
     type acc5_t       is array (0 to 4) of signed(ACC_W-1 downto 0);
-    type acc3_t       is array (0 to 2) of signed(ACC_W-1 downto 0);
     type acc2_t       is array (0 to 1) of signed(ACC_W-1 downto 0);
     type lvl1_t       is array (0 to 1) of acc5_t;
-    type lvl2_t       is array (0 to 1) of acc3_t;
     type lvl3_t       is array (0 to 1) of acc2_t;
     type y12_t        is array (0 to 1) of signed(15 downto 0);
     type ts_line_t    is array (0 to CENTER) of unsigned(63 downto 0);
@@ -184,8 +182,8 @@ architecture rtl of rx_spatial_fir is
     signal s1_re, s1_im    : c16_t;
     signal s1_nim          : c17_t;
     signal s2_pr, s2_pi    : prod_t;
-    signal s3_r, s3_i      : lvl1_t;
-    signal s4_r, s4_i      : lvl2_t;
+    signal s3_pr, s3_pi    : prod_t;
+    signal s4_r, s4_i      : lvl1_t;
     signal s5_r, s5_i      : lvl3_t;
     signal s6_r, s6_i      : acc2_t;  -- per lane
     signal s7_r, s7_i      : y12_t;
@@ -439,28 +437,33 @@ begin
                     end loop;
                 end loop;
             end if;
-            -- S3..S6: adder tree 10 -> 5 -> 3 -> 2 -> 1 per component
+            -- S3..S6: adder tree per component. S3 only re-registers the 20
+            -- products in fabric: the DSP-block output then drives one
+            -- register over routing alone instead of routing plus a 38-bit
+            -- carry chain (fitter run of fbe2db41: slack -0.251 ns on
+            -- s2_pr -> s3_r, 3.67 ns of 7.5 ns in one net). S4 10 -> 5,
+            -- S5 5 -> 2 (one three-input sum), S6 2 -> 1. Same latency, same
+            -- full-width integer sum.
             for i in 0 to 1 loop
                 if v(1) = '1' then
-                    for a in 0 to 4 loop
-                        n := i * 2 * TAPS + 2 * a;
-                        s3_r(i)(a) <= resize(s2_pr(n), ACC_W) + resize(s2_pr(n+1), ACC_W);
-                        s3_i(i)(a) <= resize(s2_pi(n), ACC_W) + resize(s2_pi(n+1), ACC_W);
+                    for a in 0 to 2 * TAPS - 1 loop
+                        n := i * 2 * TAPS + a;
+                        s3_pr(n) <= s2_pr(n);
+                        s3_pi(n) <= s2_pi(n);
                     end loop;
                 end if;
                 if v(2) = '1' then
-                    s4_r(i)(0) <= s3_r(i)(0) + s3_r(i)(1);
-                    s4_r(i)(1) <= s3_r(i)(2) + s3_r(i)(3);
-                    s4_r(i)(2) <= s3_r(i)(4);
-                    s4_i(i)(0) <= s3_i(i)(0) + s3_i(i)(1);
-                    s4_i(i)(1) <= s3_i(i)(2) + s3_i(i)(3);
-                    s4_i(i)(2) <= s3_i(i)(4);
+                    for a in 0 to 4 loop
+                        n := i * 2 * TAPS + 2 * a;
+                        s4_r(i)(a) <= resize(s3_pr(n), ACC_W) + resize(s3_pr(n+1), ACC_W);
+                        s4_i(i)(a) <= resize(s3_pi(n), ACC_W) + resize(s3_pi(n+1), ACC_W);
+                    end loop;
                 end if;
                 if v(3) = '1' then
-                    s5_r(i)(0) <= s4_r(i)(0) + s4_r(i)(1);
-                    s5_r(i)(1) <= s4_r(i)(2);
-                    s5_i(i)(0) <= s4_i(i)(0) + s4_i(i)(1);
-                    s5_i(i)(1) <= s4_i(i)(2);
+                    s5_r(i)(0) <= s4_r(i)(0) + s4_r(i)(1) + s4_r(i)(2);
+                    s5_r(i)(1) <= s4_r(i)(3) + s4_r(i)(4);
+                    s5_i(i)(0) <= s4_i(i)(0) + s4_i(i)(1) + s4_i(i)(2);
+                    s5_i(i)(1) <= s4_i(i)(3) + s4_i(i)(4);
                 end if;
                 if v(4) = '1' then
                     s6_r(i) <= s5_r(i)(0) + s5_r(i)(1);
