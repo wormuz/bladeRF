@@ -100,6 +100,16 @@ architecture arch of rx_epoch_gate is
     constant STATE_ERROR      : unsigned(3 downto 0) := "0100";
 
     signal state            : unsigned(3 downto 0) := STATE_ACTIVE;
+    -- Dedicated copy of state(2) for the RX FIFO write mask. state(2) also
+    -- feeds the FSM decode (fanout 14); the fitted path state(2) -> fifo_write
+    -- -> RAM write enable missed setup by 0.083 ns, 1.7 ns of it routing from
+    -- the shared register. A separate register lets the fitter place it next
+    -- to the writer.
+    signal fault_q          : std_logic := '0';
+    attribute dont_merge : boolean;
+    attribute dont_merge of fault_q : signal is true;
+    attribute preserve : boolean;
+    attribute preserve of fault_q : signal is true;
     signal sample_tuple_q   : sample_streams_t(0 to NUM_STREAMS-1) :=
                               (others => ZERO_SAMPLE);
     signal forward_samples_q : std_logic := '0';
@@ -127,6 +137,7 @@ begin
     end process;
 
     gate : process(clock, reset)
+        variable next_state_v : unsigned(3 downto 0);
         variable any_enabled : std_logic;
         variable all_enabled_valid : std_logic;
         variable enabled_lane_count : natural;
@@ -138,6 +149,7 @@ begin
     begin
         if( reset = '1' ) then
             state               <= STATE_ACTIVE;
+            fault_q             <= '0';
             active_epoch_id      <= (others => '0');
             out_sample_controls  <= (in_sample_controls'range => SAMPLE_CONTROL_DISABLE);
             sample_tuple_q       <= (others => ZERO_SAMPLE);
@@ -148,6 +160,7 @@ begin
             epoch_start_event    <= '0';
             first_valid_timestamp <= (others => '0');
         elsif( rising_edge(clock) ) then
+            next_state_v := state;
             epoch_start_event <= '0'; -- single-cycle pulse by default
             -- The sample path below is registered. Keep the corresponding
             -- timestamp in the same pipeline stage so fifo_writer metadata
@@ -187,7 +200,7 @@ begin
                         -- forward the current RF samples: emit zero-IQ
                         -- keepalives just like PENDING and ERROR.
                         out_sample_controls <= in_sample_controls;
-                        state <= STATE_ERROR;
+                        next_state_v := STATE_ERROR;
                     elsif( epoch_arm = '1' ) then
                         -- Fence on the ARM edge itself. The host has already
                         -- revoked admission, but do not enqueue one more old-
@@ -207,14 +220,14 @@ begin
                         -- avoids a measured 8.5 ns data_v-to-data_i path.
                         out_sample_controls <= in_sample_controls;
                         forward_samples := true;
-                        state <= STATE_ERROR;
+                        next_state_v := STATE_ERROR;
                     else
                         out_sample_controls <= in_sample_controls;
                         forward_samples := true;
                     end if;
 
                     if( epoch_arm = '1' and epoch_abort = '0' ) then
-                        state           <= STATE_PENDING;
+                        next_state_v           := STATE_PENDING;
                         active_epoch_id <= epoch_id_in;
                     end if;
 
@@ -229,7 +242,7 @@ begin
                         -- The RFIC may already have changed even when the
                         -- host reports failure. Never reopen samples under
                         -- the aborted epoch (or pretend the old LO returned).
-                        state <= STATE_ERROR;
+                        next_state_v := STATE_ERROR;
                     elsif( epoch_arm = '1' ) then
                         -- A newer request supersedes a transition that has
                         -- not completed. Keep the fence closed and bind all
@@ -240,7 +253,7 @@ begin
                         -- sample-valid pulse is asynchronous to this
                         -- control event, so wait for an actual sample
                         -- before publishing ACTIVE_NEW to the host.
-                        state <= STATE_WAIT_FIRST_SAMPLE;
+                        next_state_v := STATE_WAIT_FIRST_SAMPLE;
                     end if;
 
                 when STATE_WAIT_FIRST_SAMPLE =>
@@ -252,19 +265,19 @@ begin
                     out_sample_controls <= in_sample_controls;
 
                     if( epoch_abort = '1' ) then
-                        state <= STATE_ERROR;
+                        next_state_v := STATE_ERROR;
                     elsif( epoch_arm = '1' ) then
                         -- Re-arm wins over a coincident ADC-valid edge. The
                         -- sample remains suppressed above and cannot certify
                         -- the superseded request.
                         active_epoch_id <= epoch_id_in;
-                        state <= STATE_PENDING;
+                        next_state_v := STATE_PENDING;
                     elsif( all_enabled_valid = '1' ) then
                         out_sample_controls  <= in_sample_controls;
                         forward_samples := true;
                         epoch_start_event    <= '1';
                         first_valid_timestamp <= rx_timestamp;
-                        state <= STATE_ACTIVE_NEW;
+                        next_state_v := STATE_ACTIVE_NEW;
                     end if;
 
                 when STATE_ACTIVE_NEW =>
@@ -277,24 +290,24 @@ begin
                         -- stream with zero-IQ keepalives while withholding
                         -- all samples from this epoch.
                         out_sample_controls <= in_sample_controls;
-                        state <= STATE_ERROR;
+                        next_state_v := STATE_ERROR;
                     elsif( epoch_arm = '1' ) then
                         -- A request may arrive before the one-cycle
                         -- ACTIVE_NEW certificate has retired. Fence on this
                         -- edge and replace the candidate epoch atomically.
                         out_sample_controls <= in_sample_controls;
                         active_epoch_id <= epoch_id_in;
-                        state <= STATE_PENDING;
+                        next_state_v := STATE_PENDING;
                     elsif( partial_enabled_valid ) then
                         -- Keep RX_X2 fail-closed through the certificate
                         -- handoff cycle as well as steady ACTIVE operation.
                         out_sample_controls <= in_sample_controls;
                         forward_samples := true;
-                        state <= STATE_ERROR;
+                        next_state_v := STATE_ERROR;
                     else
                         out_sample_controls <= in_sample_controls;
                         forward_samples := true;
-                        state               <= STATE_ACTIVE;
+                        next_state_v               := STATE_ACTIVE;
                     end if;
 
                 when others =>
@@ -305,10 +318,10 @@ begin
                     -- explicit ARM/COMPLETE transaction admits real samples.
                     out_sample_controls <= in_sample_controls;
                     if( epoch_abort = '1' ) then
-                        state <= STATE_ERROR;
+                        next_state_v := STATE_ERROR;
                     elsif( epoch_arm = '1' ) then
                         active_epoch_id <= epoch_id_in;
-                        state <= STATE_PENDING;
+                        next_state_v := STATE_PENDING;
                     end if;
             end case;
 
@@ -339,6 +352,8 @@ begin
 
             out_epoch_id       <= active_epoch_id;
             out_state          <= state;
+            state              <= next_state_v;
+            fault_q            <= next_state_v(2);
         end if;
     end process;
 
@@ -360,6 +375,6 @@ begin
 
     -- STATE_ERROR is the only encoding with bit 2 set. Decode that dedicated
     -- bit directly so state(0) does not feed the sample FIFO write mask.
-    out_fault <= state(2);
+    out_fault <= fault_q;
 
 end architecture;
