@@ -444,7 +444,7 @@ begin
                   settle_count = 0 then
                 wrote_this_epoch <= '0';
             elsif link_active_i = '1' and enable = '1' and
-                  rx_epoch_discard_active = '0' and fifo_write = '1' and pad_write = '0' then
+                  rx_epoch_discard_active = '0' and fifo_write_i = '1' and pad_write = '0' then
                 wrote_this_epoch <= '1';
             end if;
         end if;
@@ -603,7 +603,7 @@ begin
                     -- suppression as a second no-progress transport fault
                     -- would report the wrong cause.
                     progress_count   <= (others => '0');
-                elsif( fifo_write = '1' and pad_write = '0' ) then
+                elsif( fifo_write_i = '1' and pad_write = '0' ) then
                     progress_count   <= (others => '0');
                 elsif( progress_count(PROGRESS_TIMEOUT_LOG2) = '0' ) then
                     -- Saturates instead of wrapping: once the top bit is
@@ -1086,7 +1086,15 @@ begin
     meta_fifo_write_i <= meta_current.meta_write and
                          not abort_active_i and
                          not gate_fault_edge;
-    fifo_write_i <= fifo_write;
+    -- The FIFO overflow guard lives in this strobe, not inside the dcfifo: the
+    -- generated dcfifo computes valid_wrreq = wrreq and not wrfull in its own
+    -- LUT (dcfifo_et92.tdf), a second logic level and routing hop in front of
+    -- the write enables of all 64 M10K blocks of the RX sample FIFO. Seed 5,
+    -- 2026-12-19 (36027e4b): abort_active_i -> fifo_write -> wren_decode_a ->
+    -- ram_block porta_we failed setup by 0.290 ns at Slow 85C. The same term
+    -- here costs no extra level; rx.vhd builds that FIFO with
+    -- OVERFLOW_CHECKING OFF. Internal accounting keeps the ungated strobe.
+    fifo_write <= fifo_write_i and not fifo_full;
 
     -- The write strobes are registered before they reach the count: as a
     -- live operand of the 17-bit increment they put the RX epoch gate's
@@ -1604,7 +1612,7 @@ begin
         -- Only the entry edge masks: ERROR keepalives then flow in packets.
         -- A pad word is written only from ABORTED with meta_written low, so
         -- the sample path never commits on the same edge.
-    fifo_write <= (fifo_current.fifo_write and
+    fifo_write_i <= (fifo_current.fifo_write and
                    not abort_active_i and
                    not gate_fault_edge) or pad_write;
         for b in pad_write_byte'range loop
