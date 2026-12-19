@@ -116,9 +116,10 @@ out=$(timeout 40 "$CLI" -v verbose -e "set frequency rx1 925M" -e "set frequency
       -e "rx start" -e "tx start" -e "rx wait 10000" -e "tx wait 10000" 2>&1)
 bytes=$(stat -c%s /var/tmp/accrxtx.bin 2>/dev/null || echo 0)
 faults=$(echo "$out" | grep "status at" | grep -cE "rx_fault=1|tx_fault=1|rx_abort=1")
-[ "$bytes" -eq 8000000 ] && [ "$faults" -eq 0 ] \
+txinvalid=$(echo "$out" | grep -c "TX stream is invalid")
+[ "$bytes" -eq 8000000 ] && [ "$faults" -eq 0 ] && [ "$txinvalid" -eq 0 ] \
     && verdict PASS "D: TX-05 RX+TX concurrent, RX $bytes bytes, no faults" \
-    || verdict FAIL "D: TX-05 RX $bytes bytes, $faults status words with faults"
+    || verdict FAIL "D: TX-05 RX $bytes bytes, $faults status words with faults, TX refused $txinvalid"
 rm -f /var/tmp/accrxtx.bin
 
 exit $fail

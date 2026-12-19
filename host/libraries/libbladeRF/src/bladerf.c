@@ -620,6 +620,40 @@ void bladerf_version(struct bladerf_version *version)
 /* Enable/disable */
 /******************************************************************************/
 
+/* A TX enable starts a new link epoch, but it does not settle the TX frequency
+ * certificate left by configuration done while TX was disabled: a
+ * configuration fence (bladerf_sync_config(), sample rate, bandwidth) marks
+ * the last retune completion faulted, and a tune made with TX off has no gate
+ * cycle for the monitor to COMPLETE/RESUME. Either state fails every
+ * bladerf_sync_tx() of the new epoch closed. Repeat the current frequency
+ * through the same begin/tune/complete transaction bladerf_set_frequency()
+ * uses, now that the gate can run. A refused reservation (pending scheduled
+ * retunes, blocked recovery, gate abort) leaves the stream fail-closed. */
+static void tx_revalidate_frequency_after_enable(struct bladerf *dev,
+                                                 bladerf_channel ch)
+{
+    bladerf_frequency frequency = 0;
+    int status;
+
+    if (dev->board->tx_frequency_reconfigure_begin == NULL ||
+        dev->board->tx_frequency_reconfigure_complete == NULL) {
+        return;
+    }
+
+    MUTEX_LOCK(&dev->lock);
+    status = dev->board->get_frequency(dev, ch, &frequency);
+    MUTEX_UNLOCK(&dev->lock);
+    if (status != 0 ||
+        dev->board->tx_frequency_reconfigure_begin(dev, ch, frequency) != 0) {
+        return;
+    }
+
+    MUTEX_LOCK(&dev->lock);
+    status = bladerf_set_frequency_locked(dev, ch, frequency);
+    MUTEX_UNLOCK(&dev->lock);
+    dev->board->tx_frequency_reconfigure_complete(dev, ch, frequency, status);
+}
+
 int bladerf_enable_module(struct bladerf *dev, bladerf_channel ch, bool enable)
 {
     CHECK_NULL(dev);
@@ -651,6 +685,9 @@ int bladerf_enable_module(struct bladerf *dev, bladerf_channel ch, bool enable)
         dev->board->rx_reconfigure_complete(dev, ch);
     } else {
         rx_reconfigure_complete(dev, ch);
+    }
+    if (status == 0 && starts_shared_rf_link_epoch) {
+        tx_revalidate_frequency_after_enable(dev, ch);
     }
     return status;
 }
