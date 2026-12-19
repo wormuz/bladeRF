@@ -20,6 +20,7 @@ entity tx_retune_gate is
         clock               : in  std_logic;
         reset               : in  std_logic;
         timestamp           : in  unsigned(63 downto 0);
+        timestamp_reset     : in  std_logic := '0';
 
         arm                 : in  std_logic := '0';
         arm_immediate       : in  std_logic := '0';
@@ -90,6 +91,8 @@ architecture rtl of tx_retune_gate is
     signal bank0_fresh_r       : std_logic_vector(1 downto 0) := "00";
     signal bank1_fresh_r       : std_logic_vector(1 downto 0) := "00";
     signal timestamp_ticked_i  : std_logic;
+    signal timestamp_reset_r   : std_logic := '0';
+    signal reached_valid_i     : std_logic;
     signal target_reached_target_i : std_logic;
     signal target_after_bank0_i : std_logic;
     signal target_after_bank1_i : std_logic;
@@ -185,8 +188,12 @@ begin
     -- arm), so on the ARM edge this unit already describes the value the
     -- bank is about to take: it answers the ARM-edge compare and stands in
     -- for a bank during the one clock after that bank was written.
-    -- A counter reset is the one step that is not hold-or-increment; the
-    -- result then lags by one clock.
+    -- A counter reset (tx.vhd timestamp_reset, asynchronous to the count) is
+    -- the one step that is not hold-or-increment: from target - 1 it would
+    -- read as a tick onto the target. In the first clock of that reset no
+    -- term is used; the following clock compares against the reset count.
+    -- The fresh window also needs the target unchanged for one clock after
+    -- ARM; the control handshake cannot deliver a new word that soon.
     reach_lookahead : process(clock, reset)
         variable d0, d1, dt : signed(63 downto 0);
     begin
@@ -203,6 +210,7 @@ begin
             target_bank1_m1_i  <= (others => '1');
             bank1_fresh_r      <= "00";
             timestamp_lsb_r    <= '0';
+            timestamp_reset_r  <= '0';
         elsif rising_edge(clock) then
             d0 := signed(timestamp) - signed(target_bank0_i);
             d1 := signed(timestamp) - signed(target_bank1_i);
@@ -231,22 +239,27 @@ begin
             bank0_fresh_r   <= bank0_fresh_r(0) & target_bank0_write_en_i;
             bank1_fresh_r   <= bank1_fresh_r(0) & target_bank1_write_en_i;
             timestamp_lsb_r <= timestamp(0);
+            timestamp_reset_r <= timestamp_reset;
         end if;
     end process;
 
     timestamp_ticked_i <= timestamp(0) xor timestamp_lsb_r;
-    target_reached_target_i <= reached_ge_target_r or
-        (reached_m1_target_r and timestamp_ticked_i);
+    reached_valid_i <= not (timestamp_reset and not timestamp_reset_r);
+    target_reached_target_i <= reached_valid_i and
+        (reached_ge_target_r or (reached_m1_target_r and timestamp_ticked_i));
     target_reached_bank0_i <= target_reached_target_i when bank0_fresh_r /= "00"
-        else reached_ge_bank0_r or (reached_m1_bank0_r and timestamp_ticked_i);
+        else reached_valid_i and
+             (reached_ge_bank0_r or (reached_m1_bank0_r and timestamp_ticked_i));
     target_reached_bank1_i <= target_reached_target_i when bank1_fresh_r /= "00"
-        else reached_ge_bank1_r or (reached_m1_bank1_r and timestamp_ticked_i);
+        else reached_valid_i and
+             (reached_ge_bank1_r or (reached_m1_bank1_r and timestamp_ticked_i));
 
     -- synthesis translate_off
     lookahead_check : process(clock)
         variable direct : boolean;
     begin
-        if rising_edge(clock) and reset = '0' and state_i = STATE_ARMED then
+        if rising_edge(clock) and reset = '0' and state_i = STATE_ARMED and
+           reached_valid_i = '1' then
             if target_bank_select_i = '1' then
                 direct := timestamp_reached(timestamp, target_bank1_i);
             else
@@ -256,7 +269,8 @@ begin
                 report "tx_retune_gate: lookahead reach differs from the direct compare"
                 severity error;
         end if;
-        if rising_edge(clock) and reset = '0' and arm = '1' then
+        if rising_edge(clock) and reset = '0' and arm = '1' and
+           reached_valid_i = '1' then
             assert (target_reached_target_i = '1') =
                    timestamp_reached(timestamp, target_timestamp)
                 report "tx_retune_gate: lookahead reach of the ARM target differs from the direct compare"

@@ -488,6 +488,7 @@ begin
             clock                => tx_clock,
             reset                => tx_reset,
             timestamp            => tx_timestamp,
+            timestamp_reset      => timestamp_reset,
             arm                  => retune_gate_arm and not tx_fifo_reader_block_tx,
             arm_immediate        => retune_gate_immediate,
             target_timestamp     => retune_gate_target,

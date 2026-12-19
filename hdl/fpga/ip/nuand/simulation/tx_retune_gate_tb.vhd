@@ -13,6 +13,7 @@ architecture test of tx_retune_gate_tb is
     signal clock : std_logic := '0';
     signal reset : std_logic := '1';
     signal timestamp : unsigned(63 downto 0) := (others => '0');
+    signal timestamp_reset : std_logic := '0';
     signal arm, immediate, complete, abort : std_logic := '0';
     signal underflow_pulse : std_logic := '0';
     signal underflow_to_gate : std_logic;
@@ -39,6 +40,7 @@ begin
             clock => clock,
             reset => reset,
             timestamp => timestamp,
+            timestamp_reset => timestamp_reset,
             arm => arm,
             arm_immediate => immediate,
             target_timestamp => target_timestamp,
@@ -533,6 +535,41 @@ begin
             report "late TX gate ARM did not fail closed immediately"
             severity failure;
 
+
+        -- A counter reset one tick short of an armed target is not a tick
+        -- onto the target (tx.vhd resets the TX timestamp when metadata
+        -- mode ends, without resetting the gate).
+        complete <= '1';
+        wait until rising_edge(clock);
+        wait for 1 ns;
+        complete <= '0';
+        ts_at(to_unsigned(1000, 64));
+        target_timestamp <= to_unsigned(1100, 64);
+        target_lead;
+        arm <= '1';
+        wait until rising_edge(clock);
+        wait until falling_edge(clock);
+        arm <= '0';
+        ts_at(to_unsigned(1099, 64));
+        wait until rising_edge(clock);
+        wait for 100 ps;
+        timestamp_reset <= '1';
+        timestamp <= (others => '0');
+        wait for 1 ns;
+        assert muted = '0'
+            report "TX gate took a counter reset for the scheduled boundary"
+            severity failure;
+        wait until rising_edge(clock);
+        wait for 1 ns;
+        assert state = "01" and muted = '0'
+            report "TX gate muted after a counter reset short of its target"
+            severity failure;
+        timestamp_reset <= '0';
+        ts_at(to_unsigned(1100, 64));
+        wait for 1 ns;
+        assert muted = '1'
+            report "TX gate missed its boundary after a counter reset"
+            severity failure;
         report "tx_retune_gate_tb: PASS" severity note;
         stop;
         wait;
